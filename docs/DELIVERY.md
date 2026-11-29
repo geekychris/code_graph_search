@@ -9,6 +9,13 @@ engineer produces in the same period.
 - **REST:** `GET /api/stats/delivery`.
 - **MCP:** `delivery_stats`.
 
+![Delivery stats page](../assets/delivery-stats.png)
+
+*Rendered from representative sample data to the exact layout, colors and chart math of
+`DeliveryView.tsx` (this build sandbox has no browser/GUI libraries available to capture a
+live screenshot of the running app — see the PR description for details). Open the page
+itself in a running instance at `/` → **Delivery** to see it against real indexed repos.*
+
 ## When it's computed and cached
 
 Unlike [project stats](STATS.md), delivery stats aren't stored as a repo fact — the

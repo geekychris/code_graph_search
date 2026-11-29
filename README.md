@@ -281,6 +281,8 @@ engineer (configurable baselines: 2 merged PRs/week, ~100 lines changed/week by
 default). See [docs/DELIVERY.md](docs/DELIVERY.md) for the exact filter rules, REST
 examples and how to override the baselines in `config.yaml`.
 
+![Delivery stats page](assets/delivery-stats.png)
+
 ## Usage
 
 ### REST API + Web UI
