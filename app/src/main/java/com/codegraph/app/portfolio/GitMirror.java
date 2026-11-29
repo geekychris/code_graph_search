@@ -139,6 +139,14 @@ public class GitMirror {
      * when null), in {@link NumstatParser#PRETTY_FORMAT}, for delivery stats' lines-changed
      * and commit/author counts. Merge commits are excluded so they don't double-count the
      * lines their constituent commits already contributed.
+     *
+     * <p>{@code --since}/{@code --until} filter by committer date, while
+     * {@code DeliveryGitScanner} re-filters the output by author date ({@code %aI}) to
+     * match what's reported elsewhere. For a rebased/cherry-picked commit whose author
+     * and committer dates diverge enough to straddle the window edge, that can mean a
+     * commit git never emits at all (author date in range, committer date out) is missed
+     * entirely — an edge case the re-filter can't recover from since it only prunes, it
+     * can't add commits git didn't return.
      */
     public String numstatLog(Path dir, String ref, Instant from, Instant to) throws IOException {
         List<String> args = new ArrayList<>(List.of("log", "--no-merges", "--numstat", "--date=iso-strict",

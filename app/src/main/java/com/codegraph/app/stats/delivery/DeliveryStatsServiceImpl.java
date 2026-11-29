@@ -14,6 +14,7 @@ import com.codegraph.core.stats.delivery.DeliveryStatsService;
 import com.codegraph.core.stats.delivery.EngineerBaseline;
 import com.codegraph.core.stats.delivery.EngineerComparison;
 import com.codegraph.core.stats.delivery.LineChangeSummary;
+import com.codegraph.core.stats.delivery.LineCounts;
 import com.codegraph.core.stats.delivery.NumstatParser;
 import com.codegraph.indexer.IndexerService;
 import org.slf4j.Logger;
@@ -87,12 +88,16 @@ public class DeliveryStatsServiceImpl implements DeliveryStatsService {
         long totalPrs = 0, totalCommits = 0;
         TreeSet<String> authors = new TreeSet<>();
         List<DeliveryBucket> aggregated = null;
+        LineCounts totalGithubLines = LineCounts.ZERO;
+        boolean allGithubApi = !byRepo.isEmpty();
         for (DeliveryRepoStats s : byRepo) {
             totalLines = totalLines.add(s.lines());
             totalPrs += s.prsMerged();
             totalCommits += s.commits();
             if (s.activeAuthorEmails() != null) authors.addAll(s.activeAuthorEmails());
             aggregated = mergeBuckets(aggregated, s.buckets());
+            if (s.githubReportedLines() != null) totalGithubLines = totalGithubLines.add(s.githubReportedLines());
+            else allGithubApi = false;
         }
         if (aggregated == null) {
             aggregated = Bucketer.ranges(query.from(), query.to(), query.bucket()).stream()
@@ -106,7 +111,7 @@ public class DeliveryStatsServiceImpl implements DeliveryStatsService {
                 totalLines.filtered().total(), config.getBaselineLinesPerWeek(), weeks, config.getBaselineLinesSource());
 
         return new DeliveryRollup(query, totalLines, totalPrs, totalCommits, List.copyOf(authors),
-                aggregated, byPrs, byLines, byRepo, skipped);
+                aggregated, byPrs, byLines, allGithubApi ? totalGithubLines : null, byRepo, skipped);
     }
 
     private static List<DeliveryBucket> mergeBuckets(List<DeliveryBucket> acc, List<DeliveryBucket> add) {
@@ -144,7 +149,7 @@ public class DeliveryStatsServiceImpl implements DeliveryStatsService {
         }
 
         DeliveryRepoStats stats = new DeliveryRepoStats(r.getId(), ref == null ? "HEAD" : ref, lr.lines(),
-                prResult.count(), prResult.method(), lr.commits(), lr.activeAuthorEmails(), buckets);
+                prResult.count(), prResult.method(), prResult.githubLines(), lr.commits(), lr.activeAuthorEmails(), buckets);
         cache.put(key, stats);
         return stats;
     }

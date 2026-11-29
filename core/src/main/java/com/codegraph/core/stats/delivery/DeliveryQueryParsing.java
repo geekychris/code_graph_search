@@ -12,6 +12,17 @@ public final class DeliveryQueryParsing {
 
     public static final int DEFAULT_WINDOW_DAYS = 90;
 
+    /**
+     * Granularity an omitted {@code to} is rounded down to before it enters
+     * {@code DeliveryStatsServiceImpl}'s cache key. Without this, every call that
+     * defaults {@code to} (a bare {@code GET /api/stats/delivery}, or the MCP tool's
+     * own "how much changed last month" usage) would carry a distinct sub-second
+     * timestamp and never hit the cache, so {@code git log} would rerun on every
+     * request regardless of caching. Rounding shifts the effective window by at most
+     * this long, negligible against the 90-day default window.
+     */
+    static final long DEFAULT_TO_QUANTUM_SECONDS = 5 * 60;
+
     private DeliveryQueryParsing() {}
 
     public static Bucket parseBucket(String s) {
@@ -38,9 +49,9 @@ public final class DeliveryQueryParsing {
         }
     }
 
-    /** {@code to} defaults to {@code now}; {@code from} to 90 days before {@code to}; {@code bucket} to week. */
+    /** {@code to} defaults to {@code now} (rounded down, see {@link #DEFAULT_TO_QUANTUM_SECONDS}); {@code from} to 90 days before {@code to}; {@code bucket} to week. */
     public static DeliveryQuery parse(String repoId, String from, String to, String bucket, Instant now) {
-        Instant parsedTo = parseInstantOr(to, now);
+        Instant parsedTo = parseInstantOr(to, quantizeDown(now, DEFAULT_TO_QUANTUM_SECONDS));
         Instant parsedFrom = parseInstantOr(from, parsedTo.minus(DEFAULT_WINDOW_DAYS, ChronoUnit.DAYS));
         if (!parsedFrom.isBefore(parsedTo)) {
             throw new IllegalArgumentException("from must be before to");
@@ -48,5 +59,12 @@ public final class DeliveryQueryParsing {
         Bucket b = parseBucket(bucket);
         String repo = repoId == null || repoId.isBlank() ? null : repoId.trim();
         return new DeliveryQuery(repo, parsedFrom, parsedTo, b);
+    }
+
+    /** Rounds an instant down to the preceding multiple of {@code quantumSeconds}. */
+    static Instant quantizeDown(Instant instant, long quantumSeconds) {
+        long epochSeconds = instant.getEpochSecond();
+        long floored = Math.floorDiv(epochSeconds, quantumSeconds) * quantumSeconds;
+        return Instant.ofEpochSecond(floored);
     }
 }

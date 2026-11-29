@@ -169,6 +169,10 @@ export default function DeliveryView() {
             <Stat label="lines changed (filtered)" value={fmt(data.lines.filtered.additions + data.lines.filtered.deletions)}
               sub={`+${fmt(data.lines.filtered.additions)} / -${fmt(data.lines.filtered.deletions)}`} />
             <Stat label="PRs merged" value={fmt(data.prsMerged)} />
+            {data.githubReportedLines && (
+              <Stat label="PR lines (GitHub-reported)" value={fmt(data.githubReportedLines.additions + data.githubReportedLines.deletions)}
+                sub={`+${fmt(data.githubReportedLines.additions)} / -${fmt(data.githubReportedLines.deletions)}`} />
+            )}
             <Stat label="commits" value={fmt(data.commits)} />
             <Stat label="active authors" value={fmt(data.activeAuthors)} />
           </div>
@@ -223,7 +227,9 @@ export default function DeliveryView() {
                     <td className="text-right px-2 tabular-nums">{fmt(r.lines.raw.additions + r.lines.raw.deletions)}</td>
                     <td className="text-right px-2 tabular-nums text-white">{fmt(r.lines.filtered.additions + r.lines.filtered.deletions)}</td>
                     <td className="text-right px-2 tabular-nums">{fmt(r.prsMerged)}</td>
-                    <td className="px-2 text-slate-500 text-xs">{r.prCountingMethod}</td>
+                    <td className="px-2 text-slate-500 text-xs" title={r.githubReportedLines
+                      ? `GitHub-reported PR lines: +${fmt(r.githubReportedLines.additions)} / -${fmt(r.githubReportedLines.deletions)}`
+                      : undefined}>{r.prCountingMethod}</td>
                     <td className="text-right px-2 tabular-nums">{fmt(r.commits)}</td>
                     <td className="text-right pl-2 tabular-nums text-slate-400">{fmt(r.activeAuthors)}</td>
                   </tr>

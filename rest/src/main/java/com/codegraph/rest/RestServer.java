@@ -481,6 +481,7 @@ public class RestServer {
         out.put("buckets", r.buckets());
         out.put("byPrs", r.byPrs());
         out.put("byLines", r.byLines());
+        out.put("githubReportedLines", r.githubReportedLines());
         out.put("byRepo", r.byRepo().stream().map(RestServer::deliveryRepoView).toList());
         out.put("reposSkipped", r.reposSkipped());
         return out;
@@ -493,6 +494,7 @@ public class RestServer {
         out.put("lines", s.lines());
         out.put("prsMerged", s.prsMerged());
         out.put("prCountingMethod", s.prCountingMethod());
+        out.put("githubReportedLines", s.githubReportedLines());
         out.put("commits", s.commits());
         out.put("activeAuthorEmails", s.activeAuthorEmails());
         out.put("activeAuthors", s.activeAuthors());

@@ -37,6 +37,8 @@ export interface DeliveryRepoStats {
   lines: LineChangeSummary
   prsMerged: number
   prCountingMethod: string
+  /** Sum of each merged PR's own additions/deletions as GitHub reports them. Only present when prCountingMethod is 'github-api'. */
+  githubReportedLines: LineCounts | null
   commits: number
   activeAuthorEmails: string[]
   activeAuthors: number
@@ -56,6 +58,8 @@ export interface DeliveryRollup {
   buckets: DeliveryBucket[]
   byPrs: EngineerComparison
   byLines: EngineerComparison
+  /** Sum of githubReportedLines across repos; only present when every contributing repo used the GitHub API to count PRs. */
+  githubReportedLines: LineCounts | null
   byRepo: DeliveryRepoStats[]
   reposSkipped: RepoSkipped[]
 }

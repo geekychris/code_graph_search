@@ -23,6 +23,14 @@ next request recomputes from the fresh history.
 Each repo is scanned on its default branch (the GitHub default branch for portfolio
 repos; `HEAD` for local, non-GitHub repos).
 
+An omitted `to` defaults to "now", rounded down to the preceding 5-minute mark before
+it enters the cache key (`DeliveryQueryParsing.DEFAULT_TO_QUANTUM_SECONDS`). Without
+this, every request that leaves `to` out — a bare `GET /api/stats/delivery`, or the
+MCP tool's own "how much changed last month" usage — would carry a distinct
+sub-second timestamp and never actually hit the cache, defeating the point of caching
+for the single most common call shape. Rounding shifts the effective window by at most
+five minutes, negligible against the 90-day default.
+
 ## Delivery metrics
 
 ### Lines changed
@@ -63,6 +71,13 @@ Either way, the result says which method counted it (`prCountingMethod`:
 `github-api` or `merge-commits`), per repo. The lines-changed total never depends on
 which method counted PRs — it always comes from `git log`, which already includes a
 PR's constituent commits as ancestors regardless of merge strategy.
+
+When the `github-api` method is used, each PR's own additions/deletions (as GitHub
+reports them) are also summed into `githubReportedLines`, alongside (never instead of)
+the git-log-derived `lines`. It's `null` under the merge-commit fallback, where no such
+per-PR figure exists. At the rollup level, `githubReportedLines` is only non-null when
+*every* contributing repo used the GitHub API — a partial sum across a mix of counting
+methods would be misleading, so it's left out entirely rather than shown incomplete.
 
 ### Commits and active authors
 
@@ -136,12 +151,16 @@ Response:
             "baselineForPeriod": 25.7, "equivalentEngineers": 13.19, "source": "..."},
   "byLines": {"periodValue": 0, "baselinePerWeek": 100.0, "periodWeeks": 12.86,
               "baselineForPeriod": 1286.0, "equivalentEngineers": 0.0, "source": "..."},
+  "githubReportedLines": {"additions": 0, "deletions": 0},
   "byRepo": [{"repoId": "widgets", "branch": "main", "lines": {...}, "prsMerged": 12,
-              "prCountingMethod": "github-api", "commits": 0, "activeAuthorEmails": [],
-              "activeAuthors": 0, "buckets": [...]}],
+              "prCountingMethod": "github-api", "githubReportedLines": {"additions": 0, "deletions": 0},
+              "commits": 0, "activeAuthorEmails": [], "activeAuthors": 0, "buckets": [...]}],
   "reposSkipped": [{"repoId": "no-checkout", "reason": "no usable git checkout"}]
 }
 ```
+
+`githubReportedLines` is `null` wherever the merge-commit fallback was used (per repo,
+and at the top level whenever any contributing repo fell back).
 
 A repo with no usable checkout, or one the caller can't see, is left out of `byRepo`
 and listed in `reposSkipped` with a reason — never silently dropped (indistinguishable

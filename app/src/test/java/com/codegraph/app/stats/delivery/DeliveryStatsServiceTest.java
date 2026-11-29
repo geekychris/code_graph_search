@@ -104,6 +104,9 @@ class DeliveryStatsServiceTest {
         // no GITHUB_TOKEN-bearing client: falls back to merge-commit/squash-commit subjects
         assertThat(s.prCountingMethod()).isEqualTo("merge-commits");
         assertThat(s.prsMerged()).isEqualTo(2); // "Merge pull request #1 ..." and "... (#2)"
+        // the merge-commit fallback has no per-PR GitHub line counts, unlike the github-api method
+        assertThat(s.githubReportedLines()).isNull();
+        assertThat(rollup.githubReportedLines()).isNull();
 
         // raw includes the lockfile change (3 lines); filtered excludes it
         assertThat(s.lines().raw().additions()).isEqualTo(5 + 3 + 4 + 2);

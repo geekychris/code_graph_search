@@ -26,8 +26,8 @@ public final class GeneratedFileFilter {
         String name = fileName(path);
         if (LOCKFILE_NAMES.contains(name)) return true;
         if (name.endsWith(".pbxproj")) return true;
-        if (path.contains("vendor/") || path.startsWith("vendor/")) return true;
-        if (path.contains("node_modules/") || path.startsWith("node_modules/")) return true;
+        if (path.contains("vendor/")) return true;
+        if (path.contains("node_modules/")) return true;
         return isMinified(name);
     }
 
