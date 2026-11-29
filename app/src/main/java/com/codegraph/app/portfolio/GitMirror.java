@@ -8,9 +8,12 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+
+import com.codegraph.core.stats.delivery.NumstatParser;
 
 /**
  * Keeps a working checkout of each repository and reports what changed between commits.
@@ -129,6 +132,33 @@ public class GitMirror {
     /** True if {@code dir} is inside a git work tree. */
     public boolean isGitRepo(Path dir) {
         return Files.exists(dir.resolve(".git"));
+    }
+
+    /**
+     * {@code git log --no-merges --numstat} over {@code [from, to)} on {@code ref} (HEAD
+     * when null), in {@link NumstatParser#PRETTY_FORMAT}, for delivery stats' lines-changed
+     * and commit/author counts. Merge commits are excluded so they don't double-count the
+     * lines their constituent commits already contributed.
+     */
+    public String numstatLog(Path dir, String ref, Instant from, Instant to) throws IOException {
+        List<String> args = new ArrayList<>(List.of("log", "--no-merges", "--numstat", "--date=iso-strict",
+                "--pretty=format:" + NumstatParser.PRETTY_FORMAT,
+                "--since=" + from, "--until=" + to));
+        if (ref != null && !ref.isBlank()) args.add(ref);
+        return run(dir, args);
+    }
+
+    /**
+     * {@code git log} over {@code [from, to)} on {@code ref} (HEAD when null), including
+     * merge commits, with hash/date/subject only (no numstat) for the merge-commit PR
+     * counting fallback ({@link com.codegraph.core.stats.delivery.PrCommitMatcher}).
+     */
+    public String mergeCommitLog(Path dir, String ref, Instant from, Instant to) throws IOException {
+        List<String> args = new ArrayList<>(List.of("log", "--date=iso-strict",
+                "--pretty=format:" + NumstatParser.PRETTY_FORMAT,
+                "--since=" + from, "--until=" + to));
+        if (ref != null && !ref.isBlank()) args.add(ref);
+        return run(dir, args);
     }
 
     private String run(Path dir, List<String> args) throws IOException {

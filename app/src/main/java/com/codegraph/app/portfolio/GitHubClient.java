@@ -7,13 +7,16 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -28,6 +31,8 @@ public class GitHubClient implements RepoLister {
 
     private static final Logger log = LoggerFactory.getLogger(GitHubClient.class);
     private static final Pattern NEXT_LINK = Pattern.compile("<([^>]+)>;\\s*rel=\"next\"");
+    private static final Pattern HTTPS_URL = Pattern.compile("https?://github\\.com/([^/]+)/([^/]+?)(\\.git)?/?$");
+    private static final Pattern SSH_URL = Pattern.compile("git@github\\.com:([^/]+)/([^/]+?)(\\.git)?/?$");
 
     private final String apiUrl;
     private final String token;
@@ -75,6 +80,54 @@ public class GitHubClient implements RepoLister {
         }
         log.info("GitHub: {} repos for {}", repos.size(), owner);
         return repos;
+    }
+
+    /** The owner and name a GitHub clone URL (https or ssh) refers to. */
+    public record OwnerRepo(String owner, String repo) {}
+
+    /** Parses an {@code https://github.com/owner/repo(.git)} or {@code git@github.com:owner/repo(.git)} URL. */
+    public static Optional<OwnerRepo> parseOwnerRepo(String gitUrl) {
+        if (gitUrl == null || gitUrl.isBlank()) return Optional.empty();
+        String url = gitUrl.trim();
+        Matcher m = HTTPS_URL.matcher(url);
+        if (!m.matches()) m = SSH_URL.matcher(url);
+        if (!m.matches()) return Optional.empty();
+        return Optional.of(new OwnerRepo(m.group(1), m.group(2)));
+    }
+
+    /** One merged pull request, with the line counts GitHub reports for it. */
+    public record PullRequestSummary(int number, Instant mergedAt, long additions, long deletions) {}
+
+    /**
+     * Pull requests merged into {@code base} (or any branch, when null) within
+     * {@code [from, to]}, each with its own additions/deletions. Uses the search API to
+     * filter by merge date server-side, then a follow-up call per PR for its line counts.
+     */
+    public List<PullRequestSummary> listMergedPulls(String owner, String repo, String base, Instant from, Instant to)
+            throws IOException {
+        StringBuilder q = new StringBuilder("repo:").append(owner).append('/').append(repo)
+                .append(" is:pr is:merged merged:").append(from).append("..").append(to);
+        if (base != null && !base.isBlank()) q.append(" base:").append(base);
+
+        List<PullRequestSummary> out = new ArrayList<>();
+        String url = apiUrl + "/search/issues?q=" + URLEncoder.encode(q.toString(), StandardCharsets.UTF_8) + "&per_page=100";
+        while (url != null) {
+            HttpResponse<String> resp = get(url);
+            JsonNode root = mapper.readTree(resp.body());
+            for (JsonNode item : root.path("items")) {
+                PullRequestSummary pr = fetchPullRequest(owner, repo, item.path("number").asInt());
+                if (pr != null) out.add(pr);
+            }
+            url = nextLink(resp);
+        }
+        return out;
+    }
+
+    private PullRequestSummary fetchPullRequest(String owner, String repo, int number) throws IOException {
+        JsonNode n = mapper.readTree(get(apiUrl + "/repos/" + owner + "/" + repo + "/pulls/" + number).body());
+        Instant mergedAt = parseInstant(n.path("merged_at").asText(null));
+        if (mergedAt == null) return null; // closed without merging: search's is:merged shouldn't return it, but be safe
+        return new PullRequestSummary(number, mergedAt, n.path("additions").asLong(0), n.path("deletions").asLong(0));
     }
 
     private String login() throws IOException {

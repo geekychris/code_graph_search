@@ -74,3 +74,10 @@ portfolio:
   concurrency: 2
   githubTokenEnv: GITHUB_TOKEN               # fine-grained token: Contents + Metadata read
   webhookSecretEnv: CODEGRAPH_WEBHOOK_SECRET
+
+delivery:                        # see docs/DELIVERY.md
+  enabled: true
+  baselinePrsPerWeek: 2.0
+  baselineLinesPerWeek: 100.0
+  githubTokenEnv: GITHUB_TOKEN    # PR counts from the GitHub API when set; merge-commit subjects otherwise
+  gitTimeoutSeconds: 300

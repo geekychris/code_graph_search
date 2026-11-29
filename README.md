@@ -15,6 +15,7 @@ A multi-language code analysis platform that builds a searchable graph represent
 - **Real-time watching**: File system monitoring with debounced re-indexing
 - **Three interfaces**: REST API, React web UI, and MCP (Model Context Protocol) server
 - **Cross-repo links**: Model dependencies between repositories (e.g. gRPC calls)
+- **Delivery stats**: lines changed and PRs merged per period, compared with an industry-median engineer ([docs/DELIVERY.md](docs/DELIVERY.md))
 
 ## Architecture
 
@@ -271,6 +272,14 @@ GitHub account owns, keeps up with pushes, and filters results by who is asking
 (public repos only, or public and private). See
 [docs/PORTFOLIO_SERVICE.md](docs/PORTFOLIO_SERVICE.md) for configuration, access
 control and deployment (`Dockerfile`, `deploy/k8s/codegraph.yaml`).
+
+### Delivery stats
+
+The **Delivery** page, `GET /api/stats/delivery` and the `delivery_stats` MCP tool
+report lines changed and PRs merged per period, compared with an industry-median
+engineer (configurable baselines: 2 merged PRs/week, ~100 lines changed/week by
+default). See [docs/DELIVERY.md](docs/DELIVERY.md) for the exact filter rules, REST
+examples and how to override the baselines in `config.yaml`.
 
 ## Usage
 

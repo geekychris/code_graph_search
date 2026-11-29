@@ -218,6 +218,14 @@
                              needed later. -->
                     </configuration>
                 </plugin>
+                <!-- Pinned so every module's JUnit 5 tests actually run: the
+                     super-POM default (2.12.4) predates the JUnit Platform
+                     and silently executes zero tests for Jupiter test classes. -->
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-surefire-plugin</artifactId>
+                    <version>3.3.0</version>
+                </plugin>
             </plugins>
         </pluginManagement>
     </build>
