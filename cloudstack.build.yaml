@@ -1,0 +1,14 @@
+# One build definition for cloud-stack's agent runs, Jenkins pr-check and
+# `cws build run` (cloud-stack docs/SDLC_WORKFLOWS.md, "cloudstack.build.yaml").
+#
+# The desktop module (JavaFX WebView) is left out: OpenJFX publishes no
+# linux-aarch64 artifacts, so it cannot resolve on the arm64 Linux hosts these
+# builds run on. Build it on a Mac with plain `mvn package`.
+stack: spring-boot-postgres
+commands:
+  setup: mvn -q -B -pl '!desktop' dependency:go-offline
+  build: mvn -q -B -pl '!desktop' -DskipTests package
+  test: mvn -q -B -pl '!desktop' test
+  verify: mvn -q -B -pl '!desktop' verify
+environment:
+  capabilities: [java-21, maven]
