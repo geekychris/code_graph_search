@@ -1,5 +1,6 @@
 import type { PortfolioOverview, RepoOverview, Architecture, ConceptEntry, WorkItem, RepoDeps } from '../types/knowledge'
 import type { RepoStatsView, StatsQuery, StatsRollup } from '../types/stats'
+import type { DeliveryRollup, DeliveryStatsParams } from '../types/delivery'
 import type {
   Element,
   Edge,
@@ -277,4 +278,8 @@ export function getRepoStats(id: string): Promise<RepoStatsView> {
 
 export function getStatsRollup(q: StatsQuery): Promise<StatsRollup> {
   return apiFetch<StatsRollup>(`/stats${toQueryString({ ...q })}`)
+}
+
+export function getDeliveryStats(params: DeliveryStatsParams): Promise<DeliveryRollup> {
+  return apiFetch<DeliveryRollup>(`/stats/delivery${toQueryString({ ...params })}`)
 }

@@ -45,6 +45,7 @@ public class RestServer {
     private java.util.function.Supplier<com.codegraph.deps.graph.DependencyGraph> dependencies;
     private com.codegraph.core.knowledge.KnowledgeService knowledge;
     private com.codegraph.core.stats.StatsService stats;
+    private com.codegraph.core.stats.delivery.DeliveryStatsService deliveryStats;
     private final ApiAuth auth;
 
     private Javalin app;
@@ -75,6 +76,10 @@ public class RestServer {
 
     public void setStats(com.codegraph.core.stats.StatsService stats) {
         this.stats = stats;
+    }
+
+    public void setDeliveryStats(com.codegraph.core.stats.delivery.DeliveryStatsService deliveryStats) {
+        this.deliveryStats = deliveryStats;
     }
 
     /** Whether the current caller may see a repo. */
@@ -254,6 +259,7 @@ public class RestServer {
         // ---- Project stats ----
         app.get("/api/repos/{id}/stats",          this::handleRepoStats);
         app.get("/api/stats",                     this::handleStatsRollup);
+        app.get("/api/stats/delivery",            this::handleDeliveryStats);
 
         // ---- System ----
         app.get("/api/status", this::handleStatus);
@@ -441,6 +447,59 @@ public class RestServer {
             ctx.status(HttpStatus.BAD_REQUEST);
             jsonError(ctx, e.getMessage());
         }
+    }
+
+    /**
+     * Delivery stats: lines changed and PRs merged over a period, compared with an
+     * industry-median engineer: {@code ?repo=&from=&to=&bucket=day|week|month}. Without
+     * {@code repo}, covers every visible repo with a per-repo breakdown.
+     */
+    private void handleDeliveryStats(Context ctx) {
+        if (deliveryStats == null) {
+            ctx.status(HttpStatus.SERVICE_UNAVAILABLE);
+            jsonError(ctx, "Delivery stats are not enabled on this server");
+            return;
+        }
+        try {
+            var query = com.codegraph.core.stats.delivery.DeliveryQueryParsing.parse(
+                    ctx.queryParam("repo"), ctx.queryParam("from"), ctx.queryParam("to"), ctx.queryParam("bucket"), Instant.now());
+            jsonOk(ctx, deliveryRollupView(deliveryStats.rollup(query, this::visibleRepo)));
+        } catch (IllegalArgumentException e) {
+            ctx.status(HttpStatus.BAD_REQUEST);
+            jsonError(ctx, e.getMessage());
+        }
+    }
+
+    static Map<String, Object> deliveryRollupView(com.codegraph.core.stats.delivery.DeliveryRollup r) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("query", r.query());
+        out.put("lines", r.lines());
+        out.put("prsMerged", r.prsMerged());
+        out.put("commits", r.commits());
+        out.put("activeAuthorEmails", r.activeAuthorEmails());
+        out.put("activeAuthors", r.activeAuthors());
+        out.put("buckets", r.buckets());
+        out.put("byPrs", r.byPrs());
+        out.put("byLines", r.byLines());
+        out.put("githubReportedLines", r.githubReportedLines());
+        out.put("byRepo", r.byRepo().stream().map(RestServer::deliveryRepoView).toList());
+        out.put("reposSkipped", r.reposSkipped());
+        return out;
+    }
+
+    static Map<String, Object> deliveryRepoView(com.codegraph.core.stats.delivery.DeliveryRepoStats s) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("repoId", s.repoId());
+        out.put("branch", s.branch());
+        out.put("lines", s.lines());
+        out.put("prsMerged", s.prsMerged());
+        out.put("prCountingMethod", s.prCountingMethod());
+        out.put("githubReportedLines", s.githubReportedLines());
+        out.put("commits", s.commits());
+        out.put("activeAuthorEmails", s.activeAuthorEmails());
+        out.put("activeAuthors", s.activeAuthors());
+        out.put("buckets", s.buckets());
+        return out;
     }
 
     private static Set<String> csv(String v) {

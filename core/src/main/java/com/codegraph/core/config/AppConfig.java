@@ -23,6 +23,7 @@ public class AppConfig {
     private AuthConfig auth = new AuthConfig();
     private PortfolioConfig portfolio = new PortfolioConfig();
     private KnowledgeConfig knowledge = new KnowledgeConfig();
+    private DeliveryConfig delivery = new DeliveryConfig();
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     public static class IndexerConfig {
@@ -200,6 +201,40 @@ public class AppConfig {
         public void setGitTimeoutSeconds(int gitTimeoutSeconds) { this.gitTimeoutSeconds = gitTimeoutSeconds; }
     }
 
+    /**
+     * Delivery stats: lines changed and PRs merged per period, compared with an
+     * industry-median engineer. Both baselines are configurable; see docs/DELIVERY.md
+     * for the sources behind the defaults.
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public static class DeliveryConfig {
+        private boolean enabled = true;
+        private double baselinePrsPerWeek = 2.0;
+        private double baselineLinesPerWeek = 100.0;
+        private String baselinePrsSource =
+                "Graphite, Commit Frequency (graphite.com/research/commit-frequency); "
+                        + "LinearB 2026 Engineering Benchmarks Report (Good 1.9, Elite 2.6 PRs/week)";
+        private String baselineLinesSource =
+                "2 PRs/week x the median PR of 47-53 lines (Graphite, Median PR Size, graphite.dev/research/median-pr_size)";
+        private String githubTokenEnv = "GITHUB_TOKEN";
+        private int gitTimeoutSeconds = 300;
+
+        public boolean isEnabled() { return enabled; }
+        public void setEnabled(boolean enabled) { this.enabled = enabled; }
+        public double getBaselinePrsPerWeek() { return baselinePrsPerWeek; }
+        public void setBaselinePrsPerWeek(double baselinePrsPerWeek) { this.baselinePrsPerWeek = baselinePrsPerWeek; }
+        public double getBaselineLinesPerWeek() { return baselineLinesPerWeek; }
+        public void setBaselineLinesPerWeek(double baselineLinesPerWeek) { this.baselineLinesPerWeek = baselineLinesPerWeek; }
+        public String getBaselinePrsSource() { return baselinePrsSource; }
+        public void setBaselinePrsSource(String baselinePrsSource) { this.baselinePrsSource = baselinePrsSource; }
+        public String getBaselineLinesSource() { return baselineLinesSource; }
+        public void setBaselineLinesSource(String baselineLinesSource) { this.baselineLinesSource = baselineLinesSource; }
+        public String getGithubTokenEnv() { return githubTokenEnv; }
+        public void setGithubTokenEnv(String githubTokenEnv) { this.githubTokenEnv = githubTokenEnv; }
+        public int getGitTimeoutSeconds() { return gitTimeoutSeconds; }
+        public void setGitTimeoutSeconds(int gitTimeoutSeconds) { this.gitTimeoutSeconds = gitTimeoutSeconds; }
+    }
+
     public static AppConfig load(String path) throws IOException {
         ObjectMapper mapper = new ObjectMapper(new YAMLFactory());
         mapper.findAndRegisterModules();
@@ -240,4 +275,6 @@ public class AppConfig {
     public void setKnowledge(KnowledgeConfig knowledge) { this.knowledge = knowledge; }
     public PortfolioConfig getPortfolio() { return portfolio; }
     public void setPortfolio(PortfolioConfig portfolio) { this.portfolio = portfolio; }
+    public DeliveryConfig getDelivery() { return delivery; }
+    public void setDelivery(DeliveryConfig delivery) { this.delivery = delivery; }
 }

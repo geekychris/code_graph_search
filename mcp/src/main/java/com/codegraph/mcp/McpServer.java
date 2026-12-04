@@ -169,6 +169,12 @@ public class McpServer {
         log.info("Registered stats MCP tool (total: {})", registry.size());
     }
 
+    public void registerDeliveryTools(com.codegraph.core.stats.delivery.DeliveryStatsService delivery,
+                                      java.util.function.Predicate<String> visible) {
+        registry.register(new com.codegraph.mcp.tools.DeliveryStatsTools.DeliveryStats(delivery, visible));
+        log.info("Registered delivery stats MCP tool (total: {})", registry.size());
+    }
+
     /**
      * Tools that change what is indexed or watched, or write to the concept layer;
      * callers need {@link com.codegraph.core.security.Principal#admin()}.

@@ -152,6 +152,20 @@ public class Main {
         com.codegraph.app.stats.StatsServiceImpl stats = new com.codegraph.app.stats.StatsServiceImpl(graphService, knowledge);
         graphService.addIndexListener(stats::onRepoIndexed);
 
+        // Delivery stats: lines changed and PRs merged per period, vs. an industry-median engineer
+        com.codegraph.app.stats.delivery.DeliveryStatsServiceImpl delivery = null;
+        if (config.getDelivery().isEnabled()) {
+            String githubToken = System.getenv(config.getDelivery().getGithubTokenEnv());
+            GitMirror deliveryGit = new GitMirror(Path.of(config.getIndexer().getDataDir()), githubToken,
+                    config.getDelivery().getGitTimeoutSeconds());
+            com.codegraph.app.portfolio.GitHubClient deliveryGithub = (githubToken == null || githubToken.isBlank())
+                    ? null
+                    : new com.codegraph.app.portfolio.GitHubClient(config.getPortfolio().getGithubApiUrl(), githubToken);
+            delivery = new com.codegraph.app.stats.delivery.DeliveryStatsServiceImpl(
+                    graphService, deliveryGit, deliveryGithub, config.getDelivery());
+            graphService.addIndexListener(delivery::onRepoIndexed);
+        }
+
         List<RepoConfig> localRepos = new ArrayList<>(config.getRepos());
         localRepos.addAll(persistedLocalRepos(config, graphService));
         if (!localRepos.isEmpty()) {
@@ -183,6 +197,7 @@ public class Main {
         mcpServer.registerDependencyTools(dependencies, scopedGraph::canSeeRepo);
         if (knowledge != null) mcpServer.registerKnowledgeTools(knowledge, scopedGraph::canSeeRepo);
         mcpServer.registerStatsTools(stats, scopedGraph::canSeeRepo);
+        if (delivery != null) mcpServer.registerDeliveryTools(delivery, scopedGraph::canSeeRepo);
         mcpServer.registerAllTools();
         mcpServer.setIndexManagement(indexManagement);
 
@@ -205,6 +220,7 @@ public class Main {
         restServer.setDependencies(dependencies);
         if (knowledge != null) restServer.setKnowledge(knowledge);
         restServer.setStats(stats);
+        if (delivery != null) restServer.setDeliveryStats(delivery);
 
         PortfolioService portfolio = null;
         if (config.getPortfolio().isEnabled()) {
