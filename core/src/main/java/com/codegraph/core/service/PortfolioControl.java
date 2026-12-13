@@ -19,7 +19,7 @@ public interface PortfolioControl {
         return enqueue(repoId);
     }
 
-    /** Job state of a repo: "idle", "debouncing", "queued" or "running". */
+    /** Job state of a repo: "idle", "debouncing" or "running". */
     default String jobState(String repoId) {
         return "idle";
     }
