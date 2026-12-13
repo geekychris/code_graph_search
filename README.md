@@ -270,7 +270,9 @@ Code Graph Search can also run as a shared service that indexes every repository
 GitHub account owns, keeps up with pushes, and filters results by who is asking
 (public repos only, or public and private). See
 [docs/PORTFOLIO_SERVICE.md](docs/PORTFOLIO_SERVICE.md) for configuration, access
-control and deployment (`Dockerfile`, `deploy/k8s/codegraph.yaml`).
+control and deployment (`Dockerfile`, `deploy/k8s/codegraph.yaml`). Merges to a
+repo's default branch re-index it incrementally (debounced), and
+`GET /api/repos/{id}/freshness` reports whether an index is current.
 
 ## Usage
 

@@ -175,7 +175,15 @@ public class McpServer {
      */
     static final Set<String> ADMIN_TOOLS = Set.of(
             "reindex_repo", "add_repo", "remove_repo", "start_watching", "stop_watching",
-            "claim_concept_work", "submit_concepts");
+            "claim_concept_work", "submit_concepts", "refresh_repo");
+
+    /** Registers index freshness and refresh tools backed by the portfolio sync. */
+    public void registerPortfolioTools(com.codegraph.core.service.PortfolioControl portfolio,
+                                       java.util.function.Predicate<String> visible) {
+        registry.register(new IndexManagementTools.GetIndexFreshness(graphService, portfolio, visible));
+        registry.register(new IndexManagementTools.RefreshRepo(portfolio, visible));
+        log.info("Registered index freshness MCP tools (total: {})", registry.size());
+    }
 
     private void registerIndexManagementTools() {
         if (indexManagement == null) return;

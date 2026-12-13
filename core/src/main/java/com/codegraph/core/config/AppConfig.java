@@ -171,6 +171,8 @@ public class AppConfig {
         private String githubTokenEnv = "GITHUB_TOKEN";
         private String webhookSecretEnv = "CODEGRAPH_WEBHOOK_SECRET";
         private int gitTimeoutSeconds = 600;
+        private long reindexDebounceMs = 10_000;   // quiet period before a webhook re-index; 0 = immediately
+        private long reindexMaxWaitMs = 60_000;    // a burst of pushes never delays a re-index longer than this
 
         public boolean isEnabled() { return enabled; }
         public void setEnabled(boolean enabled) { this.enabled = enabled; }
@@ -196,6 +198,10 @@ public class AppConfig {
         public void setGithubTokenEnv(String githubTokenEnv) { this.githubTokenEnv = githubTokenEnv; }
         public String getWebhookSecretEnv() { return webhookSecretEnv; }
         public void setWebhookSecretEnv(String webhookSecretEnv) { this.webhookSecretEnv = webhookSecretEnv; }
+        public long getReindexDebounceMs() { return reindexDebounceMs; }
+        public void setReindexDebounceMs(long v) { this.reindexDebounceMs = v; }
+        public long getReindexMaxWaitMs() { return reindexMaxWaitMs; }
+        public void setReindexMaxWaitMs(long v) { this.reindexMaxWaitMs = v; }
         public int getGitTimeoutSeconds() { return gitTimeoutSeconds; }
         public void setGitTimeoutSeconds(int gitTimeoutSeconds) { this.gitTimeoutSeconds = gitTimeoutSeconds; }
     }

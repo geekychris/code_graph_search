@@ -19,6 +19,19 @@ public interface PortfolioControl {
         return enqueue(repoId);
     }
 
+    /** Job state of a repo: "idle", "debouncing", "queued" or "running". */
+    default String jobState(String repoId) {
+        return "idle";
+    }
+
+    /**
+     * Like {@link #enqueue(String)}, but coalesces a burst of requests into one incremental
+     * index run after a quiet period. Returns false if the repo is unknown.
+     */
+    default boolean enqueueDebounced(String repoId) {
+        return enqueue(repoId);
+    }
+
     /** Last sync report and queued/running jobs. */
     Map<String, Object> status();
 

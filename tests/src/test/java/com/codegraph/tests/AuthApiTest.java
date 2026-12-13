@@ -36,6 +36,7 @@ class AuthApiTest {
     private static final String PUBLIC_ONLY = "public-token";
 
     private Path tmp;
+    private final StubPortfolio portfolio = new StubPortfolio();
     private IndexerService raw;
     private RestServer server;
     private final OkHttpClient http = new OkHttpClient();
@@ -64,6 +65,8 @@ class AuthApiTest {
         McpServer mcp = new McpServer(scoped, mapper);
         server = new RestServer(scoped, mcp, config, mapper);
         server.setStats(new FixedStats());
+        server.setPortfolio(portfolio);
+        mcp.registerPortfolioTools(portfolio, scoped::canSeeRepo);
         server.start();
     }
 
@@ -106,6 +109,71 @@ class AuthApiTest {
         assertThat(status("GET", "/api/repos/secret-app/stats", PUBLIC_ONLY, null)).isEqualTo(404);
         assertThat(status("GET", "/api/repos/secret-app/stats", READER, null)).isEqualTo(200);
         assertThat(status("GET", "/api/stats?group=bogus", READER, null)).isEqualTo(400);
+    }
+
+    /** Records refresh requests; "open-lib" reports a pending debounce once refreshed. */
+    private static class StubPortfolio implements com.codegraph.core.service.PortfolioControl {
+        final java.util.List<String> refreshed = new java.util.concurrent.CopyOnWriteArrayList<>();
+        public Object syncNow() { return Map.of(); }
+        public boolean enqueue(String repoId) { return enqueueDebounced(repoId); }
+        public boolean enqueueDebounced(String repoId) {
+            if (!repoId.equals("open-lib") && !repoId.equals("secret-app")) return false;
+            refreshed.add(repoId);
+            return true;
+        }
+        public String jobState(String repoId) { return refreshed.contains(repoId) ? "debouncing" : "idle"; }
+        public Map<String, Object> status() { return Map.of(); }
+        public boolean verifySignature(byte[] body, String sig) { return false; }
+        public String handleWebhook(String event, byte[] body) { return "ignored"; }
+    }
+
+    @Test
+    void refreshNeedsAdminAndReportsDebounce() throws IOException {
+        assertThat(status("POST", "/api/portfolio/repos/open-lib/refresh", null, null)).isIn(401, 403);
+        assertThat(status("POST", "/api/portfolio/repos/open-lib/refresh", READER, null)).isIn(401, 403);
+        assertThat(portfolio.refreshed).isEmpty();
+        try (Response r = call("POST", "/api/portfolio/repos/open-lib/refresh", ADMIN, null)) {
+            assertThat(r.code()).isEqualTo(200);
+            JsonNode body = mapper.readTree(r.body().string());
+            assertThat(body.path("queued").asText()).isEqualTo("open-lib");
+            assertThat(body.path("debounced").asBoolean()).isTrue();
+        }
+        assertThat(status("POST", "/api/portfolio/repos/nope/refresh", ADMIN, null)).isEqualTo(404);
+    }
+
+    @Test
+    void freshnessFollowsVisibility() throws IOException {
+        JsonNode f = getJson("/api/repos/open-lib/freshness", PUBLIC_ONLY);
+        assertThat(f.path("indexedCommit").isNull()).isTrue();   // not git-backed
+        assertThat(f.path("state").asText()).isEqualTo("never-indexed");
+        assertThat(f.path("lastIndexed").isNull()).isFalse();
+        assertThat(status("GET", "/api/repos/secret-app/freshness", PUBLIC_ONLY, null)).isEqualTo(404);
+        assertThat(status("GET", "/api/repos/secret-app/freshness", READER, null)).isEqualTo(200);
+        assertThat(status("GET", "/api/repos/nope/freshness", READER, null)).isEqualTo(404);
+    }
+
+    @Test
+    void mcpRefreshToolIsAdminOnlyAndFreshnessIsListed() throws IOException {
+        String init = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}";
+        String session;
+        try (Response r = call("POST", "/mcp", READER, init)) {
+            session = r.header("Mcp-Session-Id");
+        }
+        String list = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}";
+        assertThat(mcp(list, READER, session)).contains("get_index_freshness");
+        String refresh = "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":"
+                + "{\"name\":\"refresh_repo\",\"arguments\":{\"repo_id\":\"open-lib\"}}}";
+        assertThat(mcp(refresh, READER, session)).contains("needs an admin token");
+        assertThat(mcp(refresh, ADMIN, session)).contains("Refresh queued");
+    }
+
+    private String mcp(String body, String token, String session) throws IOException {
+        Request req = new Request.Builder().url(base + "/mcp")
+                .header("Mcp-Session-Id", session).header("Authorization", "Bearer " + token)
+                .post(RequestBody.create(body, MediaType.parse("application/json"))).build();
+        try (Response r = http.newCall(req).execute()) {
+            return r.body().string();
+        }
     }
 
     @Test
