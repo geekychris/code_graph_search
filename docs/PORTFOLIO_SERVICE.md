@@ -178,7 +178,24 @@ Run a single replica: RocksDB and Lucene lock the data volume.
 
 To get push webhooks, add a webhook to each repo (or the account) pointing at
 `https://<host>/api/hooks/github`, content type `application/json`, with the secret
-from `CODEGRAPH_WEBHOOK_SECRET`.
+from `CODEGRAPH_WEBHOOK_SECRET`. Send at least the `push` and `pull_request` events.
+
+## Keeping the index fresh after merges
+
+- A `push` to the repo's default branch, or a `pull_request` that is closed and merged into
+  it, re-indexes the repo incrementally (only changed files). Pushes to other branches are
+  ignored, because the mirror only tracks the default branch.
+- Requests are debounced per repo: the re-index starts after `portfolio.reindexDebounceMs`
+  (default 10000) without a new push, and never later than `portfolio.reindexMaxWaitMs`
+  (default 60000) after the first one. `reindexDebounceMs: 0` re-indexes immediately.
+  Timers are in memory, per instance, and lost on restart (the periodic sync catches up).
+- Automations and other callers without a webhook can call
+  `POST /api/portfolio/repos/{id}/refresh` with an admin token. The response is
+  `{"queued": "<id>", "debounced": true|false}`; the MCP tool `refresh_repo` (admin) does the same.
+- `GET /api/repos/{id}/freshness` (MCP: `get_index_freshness`) returns `indexedCommit`,
+  `lastIndexed`, `ageSeconds`, `jobState` (`idle`, `debouncing`, `running`) and `state`:
+  `fresh`, `indexing` (stale, a re-index is pending or running), `error` or `never-indexed`.
+  Check it before relying on search results.
 
 ## Local repos still work
 

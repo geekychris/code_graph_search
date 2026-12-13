@@ -174,6 +174,7 @@ public class RestServer {
         app.delete("/api/repos/{id}",       this::handleDeleteRepo);
         app.post("/api/repos/{id}/reindex", this::handleReindex);
         app.get("/api/repos/{id}/status",   this::handleRepoStatus);
+        app.get("/api/repos/{id}/freshness", this::handleRepoFreshness);
         app.get("/api/repos/{id}/files",    this::handleRepoFiles);
 
         // ---- Search ----
@@ -328,12 +329,15 @@ public class RestServer {
             jsonError(ctx, "Portfolio sync is not enabled");
             return;
         }
-        if (!portfolio.enqueue(id)) {
+        if (!portfolio.enqueueDebounced(id)) {
             ctx.status(HttpStatus.NOT_FOUND);
             jsonError(ctx, "Repository not found: " + id);
             return;
         }
-        jsonOk(ctx, Map.of("queued", id));
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("queued", id);
+        out.put("debounced", "debouncing".equals(portfolio.jobState(id)));
+        jsonOk(ctx, out);
     }
 
     private void handleGitHubWebhook(Context ctx) {
@@ -706,6 +710,18 @@ public class RestServer {
             return;
         }
         jsonOk(ctx, repo.get());
+    }
+
+    private void handleRepoFreshness(Context ctx) {
+        String id = ctx.pathParam("id");
+        Optional<Repository> repo = visibleRepo(id) ? graphService.getRepository(id) : Optional.empty();
+        if (repo.isEmpty()) {
+            ctx.status(HttpStatus.NOT_FOUND);
+            jsonError(ctx, "Repository not found: " + id);
+            return;
+        }
+        String job = portfolio == null ? "idle" : portfolio.jobState(id);
+        jsonOk(ctx, com.codegraph.core.service.IndexFreshness.of(repo.get(), job, Instant.now()));
     }
 
     private void handleRepoFiles(Context ctx) {

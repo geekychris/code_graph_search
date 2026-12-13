@@ -2,10 +2,14 @@ package com.codegraph.mcp.tools;
 
 import com.codegraph.core.model.Repository;
 import com.codegraph.core.service.GraphService;
+import com.codegraph.core.service.IndexFreshness;
 import com.codegraph.core.service.IndexManagementService;
+import com.codegraph.core.service.PortfolioControl;
 import com.codegraph.mcp.McpTool;
 
+import java.time.Instant;
 import java.util.*;
+import java.util.function.Predicate;
 
 /**
  * MCP tools for managing the code index: reindexing repos, adding/removing repos,
@@ -54,6 +58,79 @@ public class IndexManagementTools {
             } else {
                 return "Repository not found: " + repoId;
             }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // get_index_freshness / refresh_repo
+    // -------------------------------------------------------------------------
+
+    private static Map<String, Object> repoIdSchema(String description) {
+        Map<String, Object> schema = new LinkedHashMap<>();
+        schema.put("type", "object");
+        schema.put("properties", Map.of("repo_id", Map.of("type", "string", "description", description)));
+        schema.put("required", List.of("repo_id"));
+        return schema;
+    }
+
+    public static class GetIndexFreshness implements McpTool {
+        private final GraphService graph;
+        private final PortfolioControl portfolio;
+        private final Predicate<String> visible;
+        public GetIndexFreshness(GraphService graph, PortfolioControl portfolio, Predicate<String> visible) {
+            this.graph = graph;
+            this.portfolio = portfolio;
+            this.visible = visible;
+        }
+
+        @Override public String getName() { return "get_index_freshness"; }
+
+        @Override
+        public String getDescription() {
+            return "Report how fresh a repository's index is: the commit it reflects, when it was last indexed, "
+                    + "and a state (fresh, indexing, error, never-indexed). Check this before relying on search "
+                    + "results; if the state is 'indexing' the index is stale and a re-index is on its way.";
+        }
+
+        @Override
+        public Map<String, Object> getInputSchema() { return repoIdSchema("The repository ID."); }
+
+        @Override
+        public Object execute(Map<String, Object> args) {
+            String repoId = (String) args.get("repo_id");
+            if (repoId == null || repoId.isBlank()) return "Error: repo_id is required";
+            Optional<Repository> repo = visible.test(repoId) ? graph.getRepository(repoId) : Optional.empty();
+            if (repo.isEmpty()) return "Repository not found: " + repoId;
+            return IndexFreshness.of(repo.get(), portfolio.jobState(repoId), Instant.now());
+        }
+    }
+
+    public static class RefreshRepo implements McpTool {
+        private final PortfolioControl portfolio;
+        private final Predicate<String> visible;
+        public RefreshRepo(PortfolioControl portfolio, Predicate<String> visible) {
+            this.portfolio = portfolio;
+            this.visible = visible;
+        }
+
+        @Override public String getName() { return "refresh_repo"; }
+
+        @Override
+        public String getDescription() {
+            return "Fetch a GitHub-tracked repository and incrementally re-index the files changed since the "
+                    + "indexed commit. Bursts of requests are coalesced. Runs asynchronously; poll "
+                    + "get_index_freshness. Needs an admin token.";
+        }
+
+        @Override
+        public Map<String, Object> getInputSchema() { return repoIdSchema("The repository ID to refresh."); }
+
+        @Override
+        public Object execute(Map<String, Object> args) {
+            String repoId = (String) args.get("repo_id");
+            if (repoId == null || repoId.isBlank()) return "Error: repo_id is required";
+            if (!visible.test(repoId) || !portfolio.enqueueDebounced(repoId)) return "Repository not found: " + repoId;
+            return "Refresh queued for repo: " + repoId + " (state: " + portfolio.jobState(repoId) + ")";
         }
     }
 

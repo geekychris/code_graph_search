@@ -182,6 +182,125 @@ class PortfolioServiceTest {
         assertThat(portfolio.verifySignature("{}".getBytes(), null)).isFalse();
     }
 
+    // ---- webhooks and debounce ----
+
+    private byte[] push(String ref) {
+        return ("{\"ref\":\"" + ref + "\",\"repository\":{\"name\":\"widgets\",\"owner\":{\"login\":\"someone\"}}}").getBytes();
+    }
+
+    private byte[] pullRequest(String action, boolean merged, String base) {
+        return ("{\"action\":\"" + action + "\",\"pull_request\":{\"merged\":" + merged + ",\"base\":{\"ref\":\""
+                + base + "\"}},\"repository\":{\"name\":\"widgets\",\"owner\":{\"login\":\"someone\"}}}").getBytes();
+    }
+
+    private void indexedWithDebounce(long debounceMs, long maxWaitMs) throws Exception {
+        AppConfig.PortfolioConfig pc = new AppConfig.PortfolioConfig();
+        pc.setEnabled(true);
+        pc.setOwners(List.of("someone"));
+        pc.setConcurrency(1);
+        pc.setReindexDebounceMs(debounceMs);
+        pc.setReindexMaxWaitMs(maxWaitMs);
+        portfolio.stop();
+        portfolio = new PortfolioService(pc, indexer, ParserRegistry.withDefaults(), owner -> listing,
+                new GitMirror(tmp.resolve("mirrors"), null, 60));
+        portfolio.syncAll();
+        awaitIdle();
+    }
+
+    private void awaitState(String state) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+        while (!state.equals(portfolio.jobState("widgets"))) {
+            if (System.nanoTime() > deadline) throw new AssertionError("never reached " + state);
+            Thread.sleep(10);
+        }
+    }
+
+    @Test
+    void burstOfPushesCoalescesIntoOneIndexRun() throws Exception {
+        indexedWithDebounce(300, 10_000);
+        write("src/Delta.java", "package w; public class Delta {}");
+        commit("delta");
+        for (int i = 0; i < 5; i++) {
+            assertThat(portfolio.handleWebhook("push", push("refs/heads/main"))).startsWith("queued");
+            Thread.sleep(50);
+        }
+        assertThat(portfolio.jobState("widgets")).isEqualTo("debouncing");
+        assertThat(portfolio.activeJobs()).isEmpty();
+        awaitState("running");
+        awaitIdle();
+        assertThat(portfolio.jobState("widgets")).isEqualTo("idle");
+        assertThat(indexer.getRepository("widgets").orElseThrow().getIndexedCommit()).isEqualTo(head());
+        assertThat(names("widgets")).contains("Delta");
+    }
+
+    @Test
+    void maxWaitCapsDebounce() throws Exception {
+        indexedWithDebounce(400, 800);
+        write("src/Delta.java", "package w; public class Delta {}");
+        commit("delta");
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        boolean started = false;
+        while (System.nanoTime() < end && !started) {   // pushes every 100ms never leave a 400ms gap
+            portfolio.handleWebhook("push", push("refs/heads/main"));
+            Thread.sleep(100);
+            started = !portfolio.activeJobs().isEmpty() || head().equals(
+                    indexer.getRepository("widgets").orElseThrow().getIndexedCommit());
+        }
+        assertThat(started).as("index run began during the burst").isTrue();
+        awaitIdle();
+    }
+
+    @Test
+    void pushToNonDefaultBranchIsIgnored() throws Exception {
+        indexedWithDebounce(0, 0);
+        String before = indexer.getRepository("widgets").orElseThrow().getIndexedCommit();
+        write("src/Delta.java", "package w; public class Delta {}");
+        commit("delta");
+        assertThat(portfolio.handleWebhook("push", push("refs/heads/feature"))).startsWith("ignored");
+        assertThat(portfolio.jobState("widgets")).isEqualTo("idle");
+        Thread.sleep(200);
+        assertThat(indexer.getRepository("widgets").orElseThrow().getIndexedCommit()).isEqualTo(before);
+    }
+
+    @Test
+    void pushToDefaultBranchReindexesIncrementally() throws Exception {
+        indexedWithDebounce(0, 0);
+        String gammaId = idOf("widgets", "Gamma");
+        write("src/Delta.java", "package w; public class Delta {}");
+        Files.delete(origin.resolve("src/Alpha.java"));
+        commit("delta, no alpha");
+        assertThat(portfolio.handleWebhook("push", push("refs/heads/main"))).startsWith("queued");
+        awaitIdle();
+        assertThat(names("widgets")).contains("Delta", "Gamma").doesNotContain("Alpha");
+        assertThat(idOf("widgets", "Gamma")).isEqualTo(gammaId);   // untouched file was not re-parsed
+        assertThat(indexer.getRepository("widgets").orElseThrow().getIndexedCommit()).isEqualTo(head());
+    }
+
+    @Test
+    void mergedPullRequestEventTriggersReindex() throws Exception {
+        indexedWithDebounce(0, 0);
+        assertThat(portfolio.handleWebhook("pull_request", pullRequest("closed", false, "main"))).startsWith("ignored");
+        assertThat(portfolio.handleWebhook("pull_request", pullRequest("closed", true, "release"))).startsWith("ignored");
+        assertThat(portfolio.handleWebhook("pull_request", pullRequest("opened", false, "main"))).startsWith("ignored");
+        assertThat(portfolio.jobState("widgets")).isEqualTo("idle");
+        write("src/Delta.java", "package w; public class Delta {}");
+        commit("merge");
+        assertThat(portfolio.handleWebhook("pull_request", pullRequest("closed", true, "main"))).startsWith("queued");
+        awaitIdle();
+        assertThat(indexer.getRepository("widgets").orElseThrow().getIndexedCommit()).isEqualTo(head());
+    }
+
+    @Test
+    void debounceZeroEnqueuesImmediately() throws Exception {
+        indexedWithDebounce(0, 0);
+        write("src/Delta.java", "package w; public class Delta {}");
+        commit("delta");
+        portfolio.handleWebhook("push", push("refs/heads/main"));
+        assertThat(portfolio.jobState("widgets")).isNotEqualTo("debouncing");
+        awaitIdle();
+        assertThat(names("widgets")).contains("Delta");
+    }
+
     @Test
     void parsesNameStatus() {
         GitMirror.ChangeSet cs = GitMirror.parseNameStatus("M\0src/A.java\0D\0src/B.java\0A\0src/c d.java\0");

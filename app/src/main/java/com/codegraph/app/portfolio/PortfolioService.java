@@ -53,6 +53,16 @@ public class PortfolioService implements PortfolioControl {
         return t;
     });
 
+    /** Separate from the sync scheduler, which can be busy for minutes in a large sync. */
+    private final ScheduledExecutorService debouncer = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "portfolio-debounce");
+        t.setDaemon(true);
+        return t;
+    });
+    private record Pending(ScheduledFuture<?> timer, long firstAtNanos) {}
+    /** Repos waiting out the debounce quiet period. */
+    private final Map<String, Pending> debouncing = new HashMap<>();
+
     /** Repos with a job queued or running; a second request while running re-runs once after. */
     private final ConcurrentHashMap<String, Boolean> inFlight = new ConcurrentHashMap<>();
     /** Repos whose next index job re-parses every file, whatever the commit. */
@@ -117,6 +127,7 @@ public class PortfolioService implements PortfolioControl {
 
     public void stop() {
         scheduler.shutdownNow();
+        debouncer.shutdownNow();
         jobs.shutdownNow();
     }
 
@@ -257,6 +268,46 @@ public class PortfolioService implements PortfolioControl {
         return true;
     }
 
+    /**
+     * Queues an index job after a quiet period of {@code reindexDebounceMs}, restarting the
+     * wait on each new request but never waiting longer than {@code reindexMaxWaitMs} from the
+     * first one. With a debounce of 0 this is {@link #enqueue(String)}.
+     */
+    @Override
+    public boolean enqueueDebounced(String repoId) {
+        if (indexer.getRepository(repoId).isEmpty()) return false;
+        long quiet = config.getReindexDebounceMs();
+        if (quiet <= 0) return enqueue(repoId);
+        long maxWait = Math.max(quiet, config.getReindexMaxWaitMs());
+        long now = System.nanoTime();
+        synchronized (debouncing) {
+            Pending old = debouncing.remove(repoId);
+            long first = old == null ? now : old.firstAtNanos();
+            if (old != null) old.timer().cancel(false);
+            long remainingMax = TimeUnit.MILLISECONDS.toNanos(maxWait) - (now - first);
+            long delayNanos = Math.max(0, Math.min(TimeUnit.MILLISECONDS.toNanos(quiet), remainingMax));
+            ScheduledFuture<?> timer;
+            try {
+                timer = debouncer.schedule(() -> {
+                    synchronized (debouncing) { debouncing.remove(repoId); }
+                    enqueue(repoId);
+                }, delayNanos, TimeUnit.NANOSECONDS);
+            } catch (RejectedExecutionException e) {
+                return enqueue(repoId);   // shutting down
+            }
+            debouncing.put(repoId, new Pending(timer, first));
+        }
+        return true;
+    }
+
+    @Override
+    public String jobState(String repoId) {
+        if (inFlight.containsKey(repoId)) return "running";
+        synchronized (debouncing) {
+            return debouncing.containsKey(repoId) ? "debouncing" : "idle";
+        }
+    }
+
     private void runJob(String repoId) {
         try {
             indexRepo(repoId);
@@ -356,8 +407,9 @@ public class PortfolioService implements PortfolioControl {
     }
 
     /**
-     * Handles a verified webhook. A push to a tracked repo queues its index job; a
-     * repository event (created, renamed, made public or private, deleted) triggers a
+     * Handles a verified webhook. A push to a tracked repo's default branch, or a pull request merged into it,
+     * queues its index job (debounced, so a burst of merges runs once); other branches are ignored.
+     * A repository event (created, renamed, made public or private, deleted) triggers a
      * full sync so the registry and visibility catch up.
      */
     @Override
@@ -370,12 +422,38 @@ public class PortfolioService implements PortfolioControl {
                 case "ping" -> { return "pong"; }
                 case "push" -> {
                     String id = repoId(owner, name);
-                    if (indexer.getRepository(id).isEmpty()) {
+                    Optional<Repository> repo = indexer.getRepository(id);
+                    if (repo.isEmpty()) {
                         CompletableFuture.runAsync(this::syncAllQuietly);
                         return "unknown repo " + id + ": full sync queued";
                     }
+                    String ref = payload.path("ref").asText("");
+                    String branch = defaultBranch(repo.get(), payload);
+                    if (!ref.isEmpty() && branch != null && !ref.equals("refs/heads/" + branch)) {
+                        return "ignored push to " + ref + " (default branch is " + branch + ")";
+                    }
                     pendingPush.put(id, Optional.of(Instant.now()));
-                    enqueue(id);
+                    enqueueDebounced(id);
+                    return "queued " + id;
+                }
+                case "pull_request" -> {
+                    String id = repoId(owner, name);
+                    JsonNode pr = payload.path("pull_request");
+                    if (!"closed".equals(payload.path("action").asText()) || !pr.path("merged").asBoolean(false)) {
+                        return "ignored pull_request (not merged)";
+                    }
+                    Optional<Repository> repo = indexer.getRepository(id);
+                    if (repo.isEmpty()) {
+                        CompletableFuture.runAsync(this::syncAllQuietly);
+                        return "unknown repo " + id + ": full sync queued";
+                    }
+                    String base = pr.path("base").path("ref").asText("");
+                    String branch = defaultBranch(repo.get(), payload);
+                    if (branch != null && !branch.equals(base)) {
+                        return "ignored merge into " + base + " (default branch is " + branch + ")";
+                    }
+                    pendingPush.put(id, Optional.of(Instant.now()));
+                    enqueueDebounced(id);
                     return "queued " + id;
                 }
                 case "repository", "public", "member" -> {
@@ -387,5 +465,11 @@ public class PortfolioService implements PortfolioControl {
         } catch (Exception e) {
             return "bad payload: " + e.getMessage();
         }
+    }
+
+    private static String defaultBranch(Repository repo, JsonNode payload) {
+        if (repo.getDefaultBranch() != null && !repo.getDefaultBranch().isBlank()) return repo.getDefaultBranch();
+        String fromPayload = payload.path("repository").path("default_branch").asText("");
+        return fromPayload.isEmpty() ? null : fromPayload;
     }
 }

@@ -211,6 +211,7 @@ public class Main {
             portfolio = PortfolioService.fromConfig(config.getPortfolio(), graphService, parserRegistry);
             portfolio.setStats(stats);
             restServer.setPortfolio(portfolio);
+            mcpServer.registerPortfolioTools(portfolio, scopedGraph::canSeeRepo);
         }
         restServer.start();
         if (portfolio != null) portfolio.start();
