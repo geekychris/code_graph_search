@@ -42,8 +42,8 @@ openjfx maven deps handle that automatically. Just needs JDK 21+.
 ```bash
 cd desktop
 make app        # produces target/dist/Code Graph Search.app (~200MB with bundled JRE)
-make install    # copies to ~/Applications
-open ~/Applications/Code\ Graph\ Search.app
+make install    # copies to /Applications/myapps
+open /Applications/myapps/Code\ Graph\ Search.app
 ```
 
 `jpackage` bundles a trimmed JRE with the required JavaFX modules
@@ -66,7 +66,7 @@ code-graph-search-desktop [--config <yaml>] [--port <n>]
 
 ## Using with Chief
 
-Once installed at `~/Applications/Code Graph Search.app`,
+Once installed at `/Applications/myapps/Code Graph Search.app`,
 [Chief](https://github.com/geekychris/chief)'s codegraph integration
 prefers launching the `.app` over the raw JAR (same "prefer .app when
 installed" pattern Chief uses for the analyzer + history viewer).

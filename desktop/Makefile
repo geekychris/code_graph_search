@@ -8,14 +8,15 @@
 # Targets:
 #   run             — launch the fat JAR against user's config (fast dev)
 #   app             — build the self-contained .app via jpackage
-#   install         — copy the built .app to ~/Applications
+#   install         — copy the built .app to /Applications/myapps
 #   clean
 
 REPO_ROOT   := $(shell cd .. && pwd)
 DESKTOP_JAR := target/code-graph-search-desktop.jar
 BUILD_DIR   := target/dist
 BUNDLE      := $(BUILD_DIR)/Code Graph Search.app
-APPS_DIR    := $(HOME)/Applications
+# Chris's own Mac apps live in /Applications/myapps (older installs: ~/Applications).
+APPS_DIR    := /Applications/myapps
 
 # JavaFX modules the WebView + Controls stack needs. Passed to
 # jpackage via --add-modules so jlink pulls the right JavaFX bits
@@ -68,6 +69,7 @@ install:
 	-@pkill -f "$(BUNDLE)/Contents/MacOS" 2>/dev/null; sleep 0.3
 	@rm -rf "$(APPS_DIR)/Code Graph Search.app"
 	@cp -R "$(BUNDLE)" "$(APPS_DIR)/"
+	@rm -rf "$(HOME)/Applications/Code Graph Search.app"
 	@echo "Installed to $(APPS_DIR)/Code Graph Search.app"
 
 require-jar:
