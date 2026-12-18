@@ -41,7 +41,8 @@ public class ApiAuth {
                 continue;
             }
             boolean all = "all".equalsIgnoreCase(t.getScope()) || "private".equalsIgnoreCase(t.getScope());
-            byDigest.put(digest.toLowerCase(), new Principal(t.getName(), all, t.isAdmin()));
+            java.util.Set<String> repos = t.getRepos() == null ? null : new java.util.HashSet<>(t.getRepos());
+            byDigest.put(digest.toLowerCase(), new Principal(t.getName(), all, t.isAdmin(), t.isReadOnly(), repos));
         }
         if (enabled) {
             log.info("API auth enabled: {} token(s), anonymous {}", byDigest.size(),

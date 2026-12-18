@@ -38,6 +38,12 @@
             <groupId>com.codegraph</groupId>
             <artifactId>rest</artifactId>
         </dependency>
+        <dependency>
+            <!-- GitMirror, IncrementalIndexer, OverlayManager and PortfolioService live here -->
+            <groupId>com.codegraph</groupId>
+            <artifactId>app</artifactId>
+            <version>${project.version}</version>
+        </dependency>
 
         <!-- Test framework -->
         <dependency>

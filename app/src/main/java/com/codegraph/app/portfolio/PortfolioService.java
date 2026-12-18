@@ -67,6 +67,10 @@ public class PortfolioService implements PortfolioControl {
     private final ConcurrentHashMap<String, Boolean> inFlight = new ConcurrentHashMap<>();
     /** Repos whose next index job re-parses every file, whatever the commit. */
     private final Set<String> forceFull = ConcurrentHashMap.newKeySet();
+    /** When each repo was first seen to be behind a push (cleared when an index job catches up). */
+    private final ConcurrentHashMap<String, Instant> behindSince = new ConcurrentHashMap<>();
+    /** Newest commit announced by a push webhook, per repo. */
+    private final ConcurrentHashMap<String, String> remoteHeads = new ConcurrentHashMap<>();
 
     /**
      * Bump when a parser's output changes, so already-indexed repos are re-parsed.
@@ -165,6 +169,7 @@ public class PortfolioService implements PortfolioControl {
                 tracked++;
                 Repository repo = record(owner, r);
                 if (needsIndexing(repo, r)) {
+                    if (repo.getIndexedCommit() != null) behindSince.putIfAbsent(repo.getId(), Instant.now());
                     if (enqueue(repo.getId())) queued++;
                 }
             }
@@ -315,8 +320,11 @@ public class PortfolioService implements PortfolioControl {
             log.error("Index job for {} failed: {}", repoId, e.getMessage(), e);
             indexer.getRepository(repoId).ifPresent(r -> {
                 r.setStatus(Repository.IndexingStatus.ERROR);
+                r.setLastError(String.valueOf(e.getMessage()));
+                r.setLastErrorAt(Instant.now());
                 indexer.saveRepository(r);
             });
+            behindSince.putIfAbsent(repoId, Instant.now());
         } finally {
             if (Boolean.TRUE.equals(inFlight.remove(repoId))) {
                 enqueue(repoId);
@@ -357,23 +365,45 @@ public class PortfolioService implements PortfolioControl {
         Repository latest = indexer.getRepository(repoId).orElse(repo);
         latest.setIndexedCommit(sha);
         latest.setStatus(Repository.IndexingStatus.READY);
+        latest.setLastError(null);
+        latest.setLastErrorAt(null);
         Optional<Instant> pushed = pendingPush.remove(repoId);
         if (pushed != null) latest.setPushedAt(pushed.orElse(Instant.now()));
         else if (latest.getPushedAt() == null) latest.setPushedAt(Instant.now());
         indexer.saveRepository(latest);
+        // Caught up, unless another request arrived while this job ran (it re-runs once more)
+        if (!Boolean.TRUE.equals(inFlight.get(repoId))) {
+            behindSince.remove(repoId);
+            if (sha != null && sha.equals(remoteHeads.get(repoId))) remoteHeads.remove(repoId);
+        }
     }
 
     private RepoConfig toRepoConfig(Repository repo, Path dir) {
-        RepoConfig rc = new RepoConfig();
-        rc.setId(repo.getId());
-        rc.setName(repo.getName());
-        rc.setPath(dir.toString());
-        rc.setVisibility(repo.getVisibility());
-        rc.setDescription(repo.getDescription());
-        List<String> excludes = new ArrayList<>(defaultExcludes);
-        excludes.addAll(List.of("**/dist/**", "**/vendor/**", "**/.venv/**", "**/venv/**", "**/site-packages/**", "**/__pycache__/**", "**/.tox/**", "**/*.min.js"));
-        rc.setExcludePatterns(excludes);
-        return rc;
+        return com.codegraph.app.IncrementalIndexer.portfolioConfig(repo, dir);
+    }
+
+    @Override
+    public Optional<Instant> behindSince(String repoId) {
+        return Optional.ofNullable(behindSince.get(repoId));
+    }
+
+    @Override
+    public String remoteHead(String repoId) {
+        return remoteHeads.get(repoId);
+    }
+
+    /** True if {@code commit} is the indexed commit or one of its ancestors. */
+    @Override
+    public boolean commitIndexed(String repoId, String commit) {
+        if (commit == null || commit.isBlank()) return false;
+        Optional<Repository> repo = indexer.getRepository(repoId);
+        String indexed = repo.map(Repository::getIndexedCommit).orElse(null);
+        if (indexed == null) return false;
+        String c = commit.trim().toLowerCase();
+        if (indexed.toLowerCase().startsWith(c)) return true;
+        Path dir = mirror.dirFor(repoId);
+        if (!mirror.hasCommit(dir, c)) return false;
+        return mirror.isAncestor(dir, c, indexed);
     }
 
     private static String abbrev(String sha) {
@@ -433,6 +463,9 @@ public class PortfolioService implements PortfolioControl {
                         return "ignored push to " + ref + " (default branch is " + branch + ")";
                     }
                     pendingPush.put(id, Optional.of(Instant.now()));
+                    String after = payload.path("after").asText("");
+                    if (!after.isEmpty() && !after.matches("0+")) remoteHeads.put(id, after);
+                    behindSince.putIfAbsent(id, Instant.now());
                     enqueueDebounced(id);
                     return "queued " + id;
                 }
@@ -453,6 +486,9 @@ public class PortfolioService implements PortfolioControl {
                         return "ignored merge into " + base + " (default branch is " + branch + ")";
                     }
                     pendingPush.put(id, Optional.of(Instant.now()));
+                    String merged = pr.path("merge_commit_sha").asText("");
+                    if (!merged.isEmpty()) remoteHeads.put(id, merged);
+                    behindSince.putIfAbsent(id, Instant.now());
                     enqueueDebounced(id);
                     return "queued " + id;
                 }

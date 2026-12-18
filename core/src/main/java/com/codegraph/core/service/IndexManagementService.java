@@ -23,6 +23,15 @@ public interface IndexManagementService {
     boolean reindexRepo(String repoId);
 
     /**
+     * Re-index a repository. With {@code full} every file is re-parsed; otherwise only the
+     * files that changed since the indexed commit are. Implementations that cannot do
+     * incremental updates re-index fully.
+     */
+    default boolean reindexRepo(String repoId, boolean full) {
+        return reindexRepo(repoId);
+    }
+
+    /**
      * Add a new repository and start indexing it.
      *
      * @param id   repository ID

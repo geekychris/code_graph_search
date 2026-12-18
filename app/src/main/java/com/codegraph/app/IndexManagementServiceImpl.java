@@ -28,12 +28,14 @@ public class IndexManagementServiceImpl implements IndexManagementService {
     private final GraphService graphService;
     private final ParserRegistry parserRegistry;
     private final AppConfig config;
+    private final com.codegraph.app.portfolio.GitMirror git;
     private volatile FileWatcher fileWatcher;
 
     public IndexManagementServiceImpl(GraphService graphService, ParserRegistry parserRegistry, AppConfig config) {
         this.graphService = graphService;
         this.parserRegistry = parserRegistry;
         this.config = config;
+        this.git = new com.codegraph.app.portfolio.GitMirror(Path.of(config.getIndexer().getDataDir()), null, 120);
     }
 
     /** Set the file watcher instance (may be null if watching is disabled). */
@@ -48,6 +50,16 @@ public class IndexManagementServiceImpl implements IndexManagementService {
 
     @Override
     public boolean reindexRepo(String repoId) {
+        return reindexRepo(repoId, false);
+    }
+
+    /**
+     * Re-indexes in the background. Without {@code full}, a git checkout with a known indexed
+     * commit re-parses only the files changed since then (plus uncommitted edits); anything
+     * else is indexed in full.
+     */
+    @Override
+    public boolean reindexRepo(String repoId, boolean full) {
         Optional<Repository> repoOpt = graphService.getRepository(repoId);
         if (repoOpt.isEmpty()) return false;
 
@@ -64,13 +76,27 @@ public class IndexManagementServiceImpl implements IndexManagementService {
                     repoConfig.setPath(repo.getRootPath());
                     if (repo.getLanguages() != null) repoConfig.setLanguages(repo.getLanguages());
                     if (repo.getDescription() != null) repoConfig.setDescription(repo.getDescription());
-                    indexerService.indexRepository(repoConfig, parserRegistry);
-                    log.info("Reindexing complete for repo: {}", repoId);
+                    Path root = Path.of(repo.getRootPath()).toAbsolutePath().normalize();
+                    IncrementalIndexer incremental = new IncrementalIndexer(indexerService, parserRegistry, git);
+                    String head = incremental.isGit(root) ? git.head(root) : null;
+                    var result = incremental.update(repoConfig, repo.getIndexedCommit(), head, full, true);
+                    Repository latest = indexerService.getRepository(repoId).orElse(repo);
+                    if (head != null) latest.setIndexedCommit(head);
+                    if (latest.getStatus() != Repository.IndexingStatus.WATCHING) {
+                        latest.setStatus(Repository.IndexingStatus.READY);
+                    }
+                    latest.setLastError(null);
+                    latest.setLastErrorAt(null);
+                    graphService.saveRepository(latest);
+                    log.info("Reindexing complete for repo {} ({})", repoId, result.mode());
                 }
             } catch (Exception e) {
                 log.error("Reindexing failed for repo {}: {}", repoId, e.getMessage(), e);
-                repo.setStatus(Repository.IndexingStatus.ERROR);
-                graphService.saveRepository(repo);
+                Repository latest = graphService.getRepository(repoId).orElse(repo);
+                latest.setStatus(Repository.IndexingStatus.ERROR);
+                latest.setLastError(String.valueOf(e.getMessage()));
+                latest.setLastErrorAt(java.time.Instant.now());
+                graphService.saveRepository(latest);
             }
         });
 
@@ -81,6 +107,7 @@ public class IndexManagementServiceImpl implements IndexManagementService {
     public boolean addRepo(String id, String name, String path) {
         Path root = Path.of(path).toAbsolutePath().normalize();
         if (!Files.isDirectory(root)) return false;
+        if (id == null || id.indexOf(Repository.OVERLAY_SEPARATOR) >= 0) return false;   // '@' marks branch overlays
 
         Repository repo = new Repository();
         repo.setId(id);

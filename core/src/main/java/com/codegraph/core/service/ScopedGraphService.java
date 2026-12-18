@@ -36,8 +36,25 @@ public class ScopedGraphService implements GraphService {
     private volatile Map<String, Boolean> publicRepoCache = Map.of();
     private volatile long publicRepoCacheAt = 0;
 
+    private volatile OverlayGraphService overlays;
+
     public ScopedGraphService(GraphService delegate) {
         this.delegate = delegate;
+    }
+
+    /** Enables {@code branch}/{@code commit} queries (see {@link OverlayGraphService}). */
+    public void setOverlayProvider(OverlayProvider provider) {
+        this.overlays = provider == null ? null : new OverlayGraphService(delegate, provider);
+    }
+
+    /** The overlay to answer the current request from, or null for the base index. */
+    private OverlayGraphService overlayFor(String repoId) {
+        RequestContext.Ref ref = RequestContext.ref();
+        if (ref == null) return null;
+        if (repoId != null && !canSeeRepo(repoId)) return null;   // hidden: answered as empty below
+        OverlayGraphService o = overlays;
+        if (o == null) throw new OverlayProvider.OverlayException("Branch and commit queries are not enabled on this server");
+        return o;
     }
 
     /** The unscoped service, for internal work that must see everything. */
@@ -47,16 +64,26 @@ public class ScopedGraphService implements GraphService {
     // Visibility checks
     // -------------------------------------------------------------------------
 
+    /** No visibility filtering needed: sees private repos and has no repo allow-list. */
     private static boolean unrestricted() {
-        return RequestContext.current().seesPrivate();
+        Principal p = RequestContext.current();
+        return p.seesPrivate() && p.allowedRepos() == null;
     }
 
-    /** True if the current caller may see data owned by {@code repoId}. */
+    /**
+     * True if the current caller may see data owned by {@code repoId}. A branch overlay
+     * ({@code repo@branch}) is visible exactly when its base repo is. A token's repo
+     * allow-list narrows what its public/private scope allows and never widens it.
+     */
     public boolean canSeeRepo(String repoId) {
-        if (unrestricted()) return true;
+        Principal p = RequestContext.current();
+        if (p.seesPrivate() && p.allowedRepos() == null) return true;
         if (repoId == null) return false;
-        if (repoId.startsWith("_")) return true;
-        return Boolean.TRUE.equals(publicRepos().get(repoId));
+        String base = Repository.baseIdOf(repoId);
+        if (!p.allowsRepo(base)) return false;
+        if (p.seesPrivate()) return true;
+        if (base.startsWith("_")) return true;
+        return Boolean.TRUE.equals(publicRepos().get(base));
     }
 
     private Map<String, Boolean> publicRepos() {
@@ -142,12 +169,17 @@ public class ScopedGraphService implements GraphService {
 
     @Override
     public List<CodeElement> getElementsByFile(String repoId, String filePath) {
-        return canSeeRepo(repoId) ? delegate.getElementsByFile(repoId, filePath) : List.of();
+        if (!canSeeRepo(repoId)) return List.of();
+        OverlayGraphService o = overlayFor(repoId);
+        return o != null ? o.getElementsByFile(repoId, filePath, RequestContext.ref())
+                : delegate.getElementsByFile(repoId, filePath);
     }
 
     @Override
     public List<CodeElement> getElementsByQualifiedName(String repoId, String qualifiedName) {
         if (repoId != null && !canSeeRepo(repoId)) return List.of();
+        OverlayGraphService o = repoId == null ? null : overlayFor(repoId);
+        if (o != null) return filter(o.getElementsByQualifiedName(repoId, qualifiedName, RequestContext.ref()));
         return filter(delegate.getElementsByQualifiedName(repoId, qualifiedName));
     }
 
@@ -225,19 +257,24 @@ public class ScopedGraphService implements GraphService {
     public List<Repository> listRepositories() {
         List<Repository> all = delegate.listRepositories();
         if (unrestricted()) return all;
-        return all.stream().filter(Repository::isPublic).collect(Collectors.toList());
+        Principal p = RequestContext.current();
+        return all.stream().filter(r -> (p.seesPrivate() || r.isPublic()) && p.allowsRepo(r.getId()))
+                .collect(Collectors.toList());
     }
 
     @Override
     public Optional<Repository> getRepository(String repoId) {
         Optional<Repository> repo = delegate.getRepository(repoId);
         if (unrestricted()) return repo;
-        return repo.filter(Repository::isPublic);
+        Principal p = RequestContext.current();
+        return repo.filter(r -> (p.seesPrivate() || r.isPublic()) && p.allowsRepo(r.getId()));
     }
 
     @Override
     public List<String> listFilePaths(String repoId) {
-        return canSeeRepo(repoId) ? delegate.listFilePaths(repoId) : List.of();
+        if (!canSeeRepo(repoId)) return List.of();
+        OverlayGraphService o = overlayFor(repoId);
+        return o != null ? o.listFilePaths(repoId, RequestContext.ref()) : delegate.listFilePaths(repoId);
     }
 
     // -------------------------------------------------------------------------
@@ -262,21 +299,35 @@ public class ScopedGraphService implements GraphService {
 
     @Override
     public List<CodeElement> search(SearchQuery query) {
+        OverlayGraphService o = overlayFor(null);
+        requireRepoForRef(o, query);
         SearchQuery scoped = scope(query);
-        return scoped == null ? List.of() : delegate.search(scoped);
+        if (scoped == null) return List.of();
+        return o != null ? o.search(scoped, RequestContext.ref()) : delegate.search(scoped);
     }
 
     @Override
     public long count(SearchQuery query) {
+        OverlayGraphService o = overlayFor(null);
+        requireRepoForRef(o, query);
         SearchQuery scoped = scope(query);
-        return scoped == null ? 0 : delegate.count(scoped);
+        if (scoped == null) return 0;
+        return o != null ? o.count(scoped, RequestContext.ref()) : delegate.count(scoped);
+    }
+
+    private static void requireRepoForRef(OverlayGraphService overlay, SearchQuery query) {
+        if (overlay != null && (query.getRepoIds() == null || query.getRepoIds().isEmpty())) {
+            throw new OverlayProvider.OverlayException("A branch or commit needs a repo to apply to");
+        }
     }
 
     /** Returns the query restricted to visible repos, or null if nothing is visible. */
     private SearchQuery scope(SearchQuery query) {
         if (unrestricted()) return query;
+        Principal p = RequestContext.current();
         List<String> allowed = publicRepos().entrySet().stream()
-                .filter(Map.Entry::getValue).map(Map.Entry::getKey).collect(Collectors.toList());
+                .filter(e -> (p.seesPrivate() || e.getValue()) && p.allowsRepo(e.getKey()))
+                .map(Map.Entry::getKey).collect(Collectors.toList());
         List<String> requested = query.getRepoIds();
         List<String> effective = (requested == null || requested.isEmpty())
                 ? allowed
