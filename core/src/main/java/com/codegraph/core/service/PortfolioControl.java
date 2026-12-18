@@ -32,6 +32,21 @@ public interface PortfolioControl {
         return enqueue(repoId);
     }
 
+    /** When the repo was first seen to be behind a push that is not indexed yet; empty if up to date or unknown. */
+    default java.util.Optional<java.time.Instant> behindSince(String repoId) {
+        return java.util.Optional.empty();
+    }
+
+    /** Newest commit announced for the repo by a push webhook and not yet indexed, or null. */
+    default String remoteHead(String repoId) {
+        return null;
+    }
+
+    /** True if {@code commit} (a full or abbreviated sha) is the indexed commit or one of its ancestors. */
+    default boolean commitIndexed(String repoId, String commit) {
+        return false;
+    }
+
     /** Last sync report and queued/running jobs. */
     Map<String, Object> status();
 

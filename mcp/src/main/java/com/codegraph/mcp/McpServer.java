@@ -41,6 +41,7 @@ public class McpServer {
     private final ObjectMapper mapper;
     private final ToolRegistry registry;
     private IndexManagementService indexManagement;
+    private volatile com.codegraph.core.service.PortfolioControl portfolioControl;
 
     /** Active sessions keyed by session ID. */
     private final Map<String, McpSession> sessions = new ConcurrentHashMap<>();
@@ -66,7 +67,11 @@ public class McpServer {
     // Tool registration
     // -------------------------------------------------------------------------
 
+    /** Tools that take {@code branch} / {@code commit} to query a branch as base index plus overlay. */
+    static final Set<String> REF_TOOLS = Set.of("search_code", "search_by_name", "get_file_outline");
+
     public void registerAllTools() {
+        registry.register(new IndexManagementTools.GetIndexStatus(graphService, () -> portfolioControl));
         // Search
         registry.register(new SearchTools.SearchCode(graphService));
         registry.register(new SearchTools.SearchByName(graphService));
@@ -180,6 +185,7 @@ public class McpServer {
     /** Registers index freshness and refresh tools backed by the portfolio sync. */
     public void registerPortfolioTools(com.codegraph.core.service.PortfolioControl portfolio,
                                        java.util.function.Predicate<String> visible) {
+        this.portfolioControl = portfolio;
         registry.register(new IndexManagementTools.GetIndexFreshness(graphService, portfolio, visible));
         registry.register(new IndexManagementTools.RefreshRepo(portfolio, visible));
         log.info("Registered index freshness MCP tools (total: {})", registry.size());
@@ -495,8 +501,30 @@ public class McpServer {
 
     private String handleToolsList(Object id) throws Exception {
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("tools", registry.listTools());
+        boolean readOnly = RequestContext.current().readOnly();
+        List<Map<String, Object>> tools = new ArrayList<>();
+        for (Map<String, Object> def : registry.listTools()) {
+            String name = (String) def.get("name");
+            if (readOnly && ADMIN_TOOLS.contains(name)) continue;   // a read-only caller never sees a mutating tool
+            if (REF_TOOLS.contains(name)) def = withRefArgs(def);
+            tools.add(def);
+        }
+        result.put("tools", tools);
         return buildResult(id, result);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> withRefArgs(Map<String, Object> def) {
+        Map<String, Object> copy = new LinkedHashMap<>(def);
+        Map<String, Object> schema = new LinkedHashMap<>((Map<String, Object>) def.get("inputSchema"));
+        Map<String, Object> props = new LinkedHashMap<>((Map<String, Object>) schema.getOrDefault("properties", Map.of()));
+        props.put("branch", Map.of("type", "string", "description",
+                "Optional. Query this branch (base index plus the files changed on the branch). Needs repo."));
+        props.put("commit", Map.of("type", "string", "description",
+                "Optional. Query this commit instead of the indexed one. Wins over branch. Needs repo."));
+        schema.put("properties", props);
+        copy.put("inputSchema", schema);
+        return copy;
     }
 
     private String handleToolsCall(Object id, Map<String, Object> request) throws Exception {
@@ -520,13 +548,28 @@ public class McpServer {
         }
 
         McpTool tool = toolOpt.get();
+        if (ADMIN_TOOLS.contains(toolName) && RequestContext.current().readOnly()) {
+            return buildError(id, -32001, "Tool " + toolName + " is not available to a read-only caller");
+        }
         if (ADMIN_TOOLS.contains(toolName) && !RequestContext.current().admin()) {
             return buildError(id, -32001, "Tool " + toolName + " needs an admin token");
         }
+        Object branchArg = arguments.get("branch");
+        Object commitArg = arguments.get("commit");
+        RequestContext.Ref ref = REF_TOOLS.contains(toolName)
+                ? new RequestContext.Ref(branchArg == null ? null : branchArg.toString(),
+                        commitArg == null ? null : commitArg.toString())
+                : null;
         log.debug("Calling tool: {} with args: {}", toolName, arguments);
 
         try {
-            Object toolResult = tool.execute(arguments);
+            Object toolResult = ref != null && ref.isSet()
+                    ? RequestContext.callWithRef(ref, () -> {
+                        try { return tool.execute(arguments); }
+                        catch (RuntimeException e) { throw e; }
+                        catch (Exception e) { throw new java.util.concurrent.CompletionException(e); }
+                    })
+                    : tool.execute(arguments);
             String text = toolResult instanceof String s ? s : mapper.writeValueAsString(toolResult);
 
             Map<String, Object> content = new LinkedHashMap<>();

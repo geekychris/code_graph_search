@@ -126,6 +126,74 @@ public class GitMirror {
         return new ChangeSet(changed, deleted);
     }
 
+    /**
+     * Fetches {@code ref} (a branch name or a commit sha) from origin into the mirror's object
+     * store and returns the commit it points at, or null if origin has no such ref.
+     */
+    public String fetchRef(String repoId, String ref, boolean isCommit) {
+        Path dir = dirFor(repoId);
+        try {
+            if (isCommit) {
+                if (!hasCommit(dir, ref)) run(dir, List.of("fetch", "--filter=blob:none", "--no-tags", "origin", ref));
+                return run(dir, List.of("rev-parse", "--verify", "--quiet", ref + "^{commit}")).trim();
+            }
+            String local = "refs/overlays/" + ref;
+            run(dir, List.of("fetch", "--filter=blob:none", "--no-tags", "origin", "+refs/heads/" + ref + ":" + local));
+            return run(dir, List.of("rev-parse", "--verify", "--quiet", local + "^{commit}")).trim();
+        } catch (IOException e) {
+            log.debug("Cannot resolve {} of {}: {}", ref, repoId, e.getMessage());
+            return null;
+        }
+    }
+
+    public boolean hasCommit(Path dir, String sha) {
+        try {
+            run(dir, List.of("cat-file", "-e", sha + "^{commit}"));
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    /** True if {@code ancestor} is {@code descendant} or reachable from it. */
+    public boolean isAncestor(Path dir, String ancestor, String descendant) {
+        try {
+            run(dir, List.of("merge-base", "--is-ancestor", ancestor, descendant));
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    /** Number of commits reachable from {@code to} but not from {@code from}, or -1 if unknown. */
+    public int revListCount(Path dir, String from, String to) {
+        try {
+            return Integer.parseInt(run(dir, List.of("rev-list", "--count", from + ".." + to)).trim());
+        } catch (IOException | NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    /** Checks out {@code sha} detached in {@code worktree}, creating the worktree if needed. */
+    public void worktree(String repoId, Path worktree, String sha) throws IOException {
+        Path dir = dirFor(repoId);
+        if (Files.isDirectory(worktree.resolve(".git")) || Files.isRegularFile(worktree.resolve(".git"))) {
+            run(worktree, List.of("checkout", "--quiet", "--detach", "--force", sha));
+        } else {
+            Files.createDirectories(worktree.getParent());
+            run(dir, List.of("worktree", "prune"));
+            run(dir, List.of("worktree", "add", "--quiet", "--detach", "--force", worktree.toString(), sha));
+        }
+    }
+
+    public void removeWorktree(String repoId, Path worktree) {
+        try {
+            run(dirFor(repoId), List.of("worktree", "remove", "--force", worktree.toString()));
+        } catch (IOException e) {
+            log.debug("worktree remove {}: {}", worktree, e.getMessage());
+        }
+    }
+
     /** True if {@code dir} is inside a git work tree. */
     public boolean isGitRepo(Path dir) {
         return Files.exists(dir.resolve(".git"));

@@ -145,7 +145,7 @@ public class RestServer {
         String mcpPathForAuth = config.getServer().getMcpHttpPath();
         app.before(ctx -> {
             String path = ctx.path();
-            boolean api = path.startsWith("/api/") || path.equals(mcpPathForAuth);
+            boolean api = path.startsWith("/api/") || path.equals(mcpPathForAuth) || path.equals("/index/status");
             if (!api || path.equals("/api/health") || path.equals("/api/hooks/github")
                     || ctx.method() == io.javalin.http.HandlerType.OPTIONS) {
                 return;
@@ -165,6 +165,8 @@ public class RestServer {
                 return;
             }
             RequestContext.set(principal.get());
+            // ?branch= / ?commit= ask for the repo as of a branch or commit (see docs/OVERLAYS.md)
+            RequestContext.setRef(new RequestContext.Ref(ctx.queryParam("branch"), ctx.queryParam("commit")));
         });
         app.after(ctx -> RequestContext.clear());
 
@@ -175,6 +177,8 @@ public class RestServer {
         app.post("/api/repos/{id}/reindex", this::handleReindex);
         app.get("/api/repos/{id}/status",   this::handleRepoStatus);
         app.get("/api/repos/{id}/freshness", this::handleRepoFreshness);
+        app.get("/api/index/status",        this::handleIndexStatus);
+        app.get("/index/status",            this::handleIndexStatus);
         app.get("/api/repos/{id}/files",    this::handleRepoFiles);
 
         // ---- Search ----
@@ -271,6 +275,11 @@ public class RestServer {
             app.delete(mcpPath, this::handleMcpDelete);
         }
 
+        app.exception(com.codegraph.core.service.OverlayProvider.OverlayException.class, (e, ctx) -> {
+            ctx.status(HttpStatus.NOT_FOUND);
+            jsonError(ctx, e.getMessage());
+        });
+
         // Global error handler
         app.exception(Exception.class, (e, ctx) -> {
             log.error("Unhandled exception on {}: {}", ctx.path(), e.getMessage(), e);
@@ -299,6 +308,8 @@ public class RestServer {
         me.put("name", p.name());
         me.put("seesPrivate", p.seesPrivate());
         me.put("admin", p.admin());
+        me.put("readOnly", p.readOnly());
+        if (p.allowedRepos() != null) me.put("repos", new java.util.TreeSet<>(p.allowedRepos()));
         me.put("authEnabled", auth.isEnabled());
         jsonOk(ctx, me);
     }
@@ -689,10 +700,16 @@ public class RestServer {
             return;
         }
         Repository repo = existing.get();
+        // Incremental (changed files only) unless ?full=true asks to re-parse everything
+        boolean full = Boolean.parseBoolean(ctx.queryParam("full"));
         if (portfolio != null && repo.getGitUrl() != null) {
-            // An explicit re-index re-parses everything, even at the same commit
-            portfolio.enqueue(id, true);
-            jsonOk(ctx, Map.of("status", "queued", "repoId", id));
+            portfolio.enqueue(id, full);
+            jsonOk(ctx, Map.of("status", "queued", "repoId", id, "full", full));
+            return;
+        }
+        if (indexManagement != null) {
+            indexManagement.reindexRepo(id, full);
+            jsonOk(ctx, Map.of("status", "indexing", "repoId", id, "full", full));
             return;
         }
         repo.setStatus(Repository.IndexingStatus.PENDING);
@@ -720,8 +737,30 @@ public class RestServer {
             jsonError(ctx, "Repository not found: " + id);
             return;
         }
-        String job = portfolio == null ? "idle" : portfolio.jobState(id);
-        jsonOk(ctx, com.codegraph.core.service.IndexFreshness.of(repo.get(), job, Instant.now()));
+        jsonOk(ctx, com.codegraph.core.service.IndexFreshness.forRepo(repo.get(), portfolio, null, Instant.now()));
+    }
+
+    /**
+     * {@code GET /api/index/status?repo=&commit=}: the indexed commit, lag behind the newest
+     * known push, the last error, and whether {@code commit} is covered by the index.
+     */
+    private void handleIndexStatus(Context ctx) {
+        String id = ctx.queryParam("repo");
+        if (id == null || id.isBlank()) {
+            ctx.status(HttpStatus.BAD_REQUEST);
+            jsonError(ctx, "The repo query parameter is required");
+            return;
+        }
+        Optional<Repository> repo = visibleRepo(id) ? graphService.getRepository(id) : Optional.empty();
+        if (repo.isEmpty()) {
+            ctx.status(HttpStatus.NOT_FOUND);
+            jsonError(ctx, "Repository not found: " + id);
+            return;
+        }
+        // The branch/commit params here mean "is it indexed", not an overlay query
+        RequestContext.setRef(null);
+        jsonOk(ctx, com.codegraph.core.service.IndexFreshness.forRepo(repo.get(), portfolio,
+                ctx.queryParam("commit"), Instant.now()));
     }
 
     private void handleRepoFiles(Context ctx) {

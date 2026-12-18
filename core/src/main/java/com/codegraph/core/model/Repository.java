@@ -30,6 +30,20 @@ public class Repository {
     private String indexedCommit;   // commit SHA the index reflects, for git-backed repos
     private Instant pushedAt;
     private boolean archived;
+    private String lastError;       // message of the last failed index job; cleared by the next success
+    private Instant lastErrorAt;
+
+    /** Separates a base repo id from a branch overlay: {@code repo@branch-slug}. Reserved in repo ids. */
+    public static final char OVERLAY_SEPARATOR = '@';
+
+    public static boolean isOverlayId(String repoId) {
+        return repoId != null && repoId.indexOf(OVERLAY_SEPARATOR) > 0;
+    }
+
+    /** The base repo of an overlay id; any other id is returned unchanged. */
+    public static String baseIdOf(String repoId) {
+        return isOverlayId(repoId) ? repoId.substring(0, repoId.indexOf(OVERLAY_SEPARATOR)) : repoId;
+    }
 
     public enum IndexingStatus {
         PENDING, INDEXING, READY, ERROR, WATCHING
@@ -90,6 +104,12 @@ public class Repository {
 
     public Instant getPushedAt() { return pushedAt; }
     public void setPushedAt(Instant pushedAt) { this.pushedAt = pushedAt; }
+
+    public String getLastError() { return lastError; }
+    public void setLastError(String lastError) { this.lastError = lastError; }
+
+    public Instant getLastErrorAt() { return lastErrorAt; }
+    public void setLastErrorAt(Instant lastErrorAt) { this.lastErrorAt = lastErrorAt; }
 
     public boolean isArchived() { return archived; }
     public void setArchived(boolean archived) { this.archived = archived; }
