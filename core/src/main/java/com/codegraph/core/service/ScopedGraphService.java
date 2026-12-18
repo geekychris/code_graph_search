@@ -265,6 +265,7 @@ public class ScopedGraphService implements GraphService {
     @Override
     public Optional<Repository> getRepository(String repoId) {
         Optional<Repository> repo = delegate.getRepository(repoId);
+        if (repo.isPresent() && Repository.isOverlayId(repoId)) return Optional.empty();   // pseudo-repos are internal
         if (unrestricted()) return repo;
         Principal p = RequestContext.current();
         return repo.filter(r -> (p.seesPrivate() || r.isPublic()) && p.allowsRepo(r.getId()));

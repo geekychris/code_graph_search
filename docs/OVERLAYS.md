@@ -42,8 +42,9 @@ and the relative order of overlay and base hits in a search are approximate (ove
 Branches that are not pushed to the remote cannot be queried.
 
 Rolling deploys: overlay pseudo-repos live in the shared index, which older instances list as
-ordinary repos. Set `overlays.enabled: false` (or `CGS_OVERLAYS=0`) until every instance sharing a
-data directory is upgraded.
+ordinary repos. **Operators should set `overlays.enabled: false` (or `CGS_OVERLAYS=0`) until every instance sharing a
+data directory is upgraded**; the default is enabled. Unscoped searches and `GET /api/repos/{id}` never expose
+overlay pseudo-repos on upgraded instances.
 
 ## Is the index current?
 

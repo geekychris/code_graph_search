@@ -131,6 +131,22 @@ class OverlayTest {
     }
 
     @Test
+    void unscopedSearchNeverReturnsOverlayPseudoRepos() throws Exception {
+        names("/api/search?q=featureMethod&repo=" + REPO + "&branch=feature/x");   // builds the overlay
+        names("/api/search?q=featureMethod&repo=" + REPO + "&commit=" + featureSha);
+        JsonNode all = json("/api/search?q=featureMethod");
+        assertThat(all.path("items").size()).isZero();
+        for (JsonNode n : json("/api/search?q=baseMethod").path("items")) {
+            assertThat(n.path("repoId").asText()).doesNotContain("@");
+        }
+        assertThat(json("/api/search?q=baseMethod").path("total").asLong()).isPositive();
+        // and the pseudo-repo is not reachable by id
+        try (Response r = get("/api/repos/" + REPO + "@b-feature-x/freshness", READER_TOKEN)) {
+            assertThat(r.code()).isEqualTo(404);
+        }
+    }
+
+    @Test
     void commitParameterWorksAndWinsOverBranch() throws Exception {
         assertThat(names("/api/search?q=featureMethod&repo=" + REPO + "&commit=" + featureSha)).contains("featureMethod");
         assertThat(names("/api/search?q=featureMethod&repo=" + REPO + "&branch=main&commit=" + featureSha))

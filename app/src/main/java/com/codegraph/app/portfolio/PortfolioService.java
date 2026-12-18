@@ -400,6 +400,7 @@ public class PortfolioService implements PortfolioControl {
         String indexed = repo.map(Repository::getIndexedCommit).orElse(null);
         if (indexed == null) return false;
         String c = commit.trim().toLowerCase();
+        if (!c.matches("[0-9a-f]{4,64}")) return false;   // never hand arbitrary text to git
         if (indexed.toLowerCase().startsWith(c)) return true;
         Path dir = mirror.dirFor(repoId);
         if (!mirror.hasCommit(dir, c)) return false;

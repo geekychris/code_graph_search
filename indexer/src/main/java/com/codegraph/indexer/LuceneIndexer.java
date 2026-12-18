@@ -215,6 +215,11 @@ public class LuceneIndexer implements AutoCloseable {
                 builder.add(new TermInSetQuery(F_REPO_ID, terms), BooleanClause.Occur.FILTER);
             }
             hasFilters = true;
+        } else {
+            // No repo named: never surface branch-overlay pseudo-repos (id contains '@')
+            builder.add(new MatchAllDocsQuery(), BooleanClause.Occur.FILTER);
+            builder.add(new WildcardQuery(new Term(F_REPO_ID, "*@*")), BooleanClause.Occur.MUST_NOT);
+            hasFilters = true;
         }
 
         // Element type filter

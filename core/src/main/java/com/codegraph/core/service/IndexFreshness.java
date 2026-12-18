@@ -62,8 +62,8 @@ public record IndexFreshness(String repoId, String state, boolean stale, String 
         Long age = repo.getLastIndexed() == null ? null
                 : Math.max(0, Duration.between(repo.getLastIndexed(), now).getSeconds());
         String state;
-        if (repo.getIndexedCommit() == null) state = "never-indexed";
-        else if (repo.getStatus() == Repository.IndexingStatus.ERROR) state = "error";
+        if (repo.getStatus() == Repository.IndexingStatus.ERROR) state = "error";
+        else if (repo.getIndexedCommit() == null) state = "never-indexed";
         else if (busy) state = "indexing";
         else state = "fresh";
         Long lag;

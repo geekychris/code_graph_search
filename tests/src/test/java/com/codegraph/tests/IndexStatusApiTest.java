@@ -100,6 +100,14 @@ class IndexStatusApiTest {
     }
 
     @Test
+    void hostileCommitValueIsNotPassedToGit() throws Exception {
+        JsonNode s = ok("/api/index/status?repo=" + PortfolioFixture.REPO + "&commit=--all");
+        assertThat(s.path("commitIndexed").asBoolean()).isFalse();
+        s = ok("/index/status?repo=" + PortfolioFixture.REPO + "&commit=--output%3D/tmp/x");
+        assertThat(s.path("commitIndexed").asBoolean()).isFalse();
+    }
+
+    @Test
     @Order(Integer.MAX_VALUE)   // leaves a debounced job pending, so it must run last
     void anAnnouncedPushShowsAsLagUntilIndexed() throws Exception {
         String payload = "{\"ref\":\"refs/heads/main\",\"after\":\"" + "f".repeat(40) + "\",\"repository\":{\"name\":\""
