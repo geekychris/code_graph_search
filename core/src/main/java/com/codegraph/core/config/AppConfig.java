@@ -23,6 +23,7 @@ public class AppConfig {
     private AuthConfig auth = new AuthConfig();
     private PortfolioConfig portfolio = new PortfolioConfig();
     private KnowledgeConfig knowledge = new KnowledgeConfig();
+    private OverlayConfig overlays = new OverlayConfig();
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     public static class IndexerConfig {
@@ -119,7 +120,13 @@ public class AppConfig {
         private String tokenEnv;
         private String scope = "public";              // "public" or "all" (public + private)
         private boolean admin = false;
+        private boolean readOnly = false;             // never mutates, whatever "admin" says
+        private List<String> repos;                   // when set, the only repos this token may see
 
+        public boolean isReadOnly() { return readOnly; }
+        public void setReadOnly(boolean readOnly) { this.readOnly = readOnly; }
+        public List<String> getRepos() { return repos; }
+        public void setRepos(List<String> repos) { this.repos = repos; }
         public String getName() { return name; }
         public void setName(String name) { this.name = name; }
         public String getSha256() { return sha256; }
@@ -244,6 +251,27 @@ public class AppConfig {
     public void setAuth(AuthConfig auth) { this.auth = auth; }
     public KnowledgeConfig getKnowledge() { return knowledge; }
     public void setKnowledge(KnowledgeConfig knowledge) { this.knowledge = knowledge; }
+    /**
+     * Per-branch overlays: query a branch or commit as the base index plus the files changed on it.
+     * Overlays are stored in the shared index as hidden pseudo-repos named {@code repo@branch}.
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public static class OverlayConfig {
+        private boolean enabled = true;
+        private int maxOverlays = 20;          // least recently used overlays beyond this are dropped
+        private int refreshSeconds = 30;       // a branch overlay is re-checked against the remote at most this often
+
+        public boolean isEnabled() { return enabled; }
+        public void setEnabled(boolean enabled) { this.enabled = enabled; }
+        public int getMaxOverlays() { return maxOverlays; }
+        public void setMaxOverlays(int maxOverlays) { this.maxOverlays = maxOverlays; }
+        public int getRefreshSeconds() { return refreshSeconds; }
+        public void setRefreshSeconds(int refreshSeconds) { this.refreshSeconds = refreshSeconds; }
+    }
+
+    public OverlayConfig getOverlays() { return overlays; }
+    public void setOverlays(OverlayConfig overlays) { this.overlays = overlays; }
+
     public PortfolioConfig getPortfolio() { return portfolio; }
     public void setPortfolio(PortfolioConfig portfolio) { this.portfolio = portfolio; }
 }

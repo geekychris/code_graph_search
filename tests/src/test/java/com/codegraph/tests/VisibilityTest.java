@@ -130,6 +130,31 @@ class VisibilityTest {
                 .extracting(Repository::getId).doesNotContain("mystery");
     }
 
+    @Test
+    void repoAllowListIntersectsVisibilityAndNeverWidensIt() {
+        Principal publicListsBoth = new Principal("p", false, false, false, java.util.Set.of("open-lib", "secret-app"));
+        assertThat(as(publicListsBoth, scoped::listRepositories)).extracting(Repository::getId).containsExactly("open-lib");
+        assertThat(as(publicListsBoth, () -> scoped.getElementById(privateHelp.getId()))).isEmpty();
+
+        Principal allListsOne = new Principal("a", true, false, false, java.util.Set.of("open-lib"));
+        assertThat(as(allListsOne, scoped::listRepositories)).extracting(Repository::getId).containsExactly("open-lib");
+        assertThat(as(allListsOne, () -> scoped.getElementById(privateHelp.getId()))).isEmpty();
+        assertThat(as(allListsOne, () -> scoped.getElementById(publicRun.getId()))).isPresent();
+        assertThat(as(allListsOne, () -> scoped.listFilePaths("secret-app"))).isEmpty();
+        // the edge from public code into the unlisted repo is hidden too
+        assertThat(as(allListsOne, () -> scoped.getCallees(publicRun.getId()))).isEmpty();
+    }
+
+    @Test
+    void overlayIdsResolveToTheirBaseRepoForVisibility() {
+        assertThat(as(Principal.ANONYMOUS, () -> scoped.canSeeRepo("open-lib@feature-abc123"))).isTrue();
+        assertThat(as(Principal.ANONYMOUS, () -> scoped.canSeeRepo("secret-app@feature-abc123"))).isFalse();
+        assertThat(as(ALL, () -> scoped.canSeeRepo("secret-app@feature-abc123"))).isTrue();
+        Principal listed = new Principal("l", true, false, false, java.util.Set.of("open-lib"));
+        assertThat(as(listed, () -> scoped.canSeeRepo("secret-app@feature-abc123"))).isFalse();
+        assertThat(as(listed, () -> scoped.canSeeRepo("open-lib@feature-abc123"))).isTrue();
+    }
+
     // ---- helpers ----
 
     private record GraphServiceSubGraph(com.codegraph.core.service.GraphService.SubGraph g) {

@@ -49,6 +49,21 @@ auth:
     - name: cloud-stack
       tokenEnv: CODEGRAPH_READER_TOKEN
       scope: all
+    # A token for one agent run: read-only (no reindex/add/remove tools, REST writes get 403)
+    # and limited to the listed repos. "repos" only narrows what "scope" allows, never widens it.
+    - name: sdlc-run
+      tokenEnv: CODEGRAPH_RUN_TOKEN
+      scope: all
+      readOnly: true
+      repos: [code_graph_search, cloud-stack]
+
+# Query a branch or commit as the base index plus the files changed on it (needs portfolio mode).
+# Overlays are stored in the index as hidden pseudo-repos named "<repo>@<branch>"; set
+# CGS_OVERLAYS=0 to switch them off while older instances still share the data directory.
+overlays:
+  enabled: true
+  maxOverlays: 20          # least recently used overlays beyond this are deleted
+  refreshSeconds: 30       # a branch overlay is re-checked against the remote at most this often
 
 # --- Index every repository a GitHub account owns ---------------------------
 # Lists the owners' repos, clones them under mirrorDir, indexes them, and keeps

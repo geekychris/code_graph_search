@@ -29,9 +29,10 @@ public class IndexManagementTools {
 
         @Override
         public String getDescription() {
-            return "Trigger a full re-index of a repository. This deletes existing index data and re-parses "
-                    + "all files. The operation runs asynchronously — use list_repos to check progress. "
-                    + "Use this when files have changed and the index is stale, or after modifying parser config.";
+            return "Re-index a repository. By default only the files changed since the indexed commit are "
+                    + "re-parsed; pass full=true to re-parse every file (after modifying parser config, or "
+                    + "if the index looks wrong). The operation runs asynchronously — use get_index_status "
+                    + "or list_repos to check progress.";
         }
 
         @Override
@@ -43,6 +44,8 @@ public class IndexManagementTools {
             repoId.put("type", "string");
             repoId.put("description", "The repository ID to reindex.");
             props.put("repo_id", repoId);
+            props.put("full", Map.of("type", "boolean", "default", false,
+                    "description", "Re-parse every file instead of only the changed ones."));
             schema.put("properties", props);
             schema.put("required", List.of("repo_id"));
             return schema;
@@ -52,7 +55,8 @@ public class IndexManagementTools {
         public Object execute(Map<String, Object> args) throws Exception {
             String repoId = (String) args.get("repo_id");
             if (repoId == null || repoId.isBlank()) return "Error: repo_id is required";
-            boolean started = mgmt.reindexRepo(repoId);
+            boolean full = Boolean.parseBoolean(String.valueOf(args.getOrDefault("full", false)));
+            boolean started = mgmt.reindexRepo(repoId, full);
             if (started) {
                 return "Reindexing started for repo: " + repoId + "\nUse list_repos to check progress.";
             } else {
@@ -102,6 +106,53 @@ public class IndexManagementTools {
             Optional<Repository> repo = visible.test(repoId) ? graph.getRepository(repoId) : Optional.empty();
             if (repo.isEmpty()) return "Repository not found: " + repoId;
             return IndexFreshness.of(repo.get(), portfolio.jobState(repoId), Instant.now());
+        }
+    }
+
+    /**
+     * get_index_status: the REST {@code /api/index/status} answer as a tool. Takes the graph as
+     * seen by the caller, so hidden or out-of-scope repos are "not found".
+     */
+    public static class GetIndexStatus implements McpTool {
+        private final GraphService graph;
+        private final java.util.function.Supplier<PortfolioControl> portfolio;
+        public GetIndexStatus(GraphService graph, java.util.function.Supplier<PortfolioControl> portfolio) {
+            this.graph = graph;
+            this.portfolio = portfolio;
+        }
+
+        @Override public String getName() { return "get_index_status"; }
+
+        @Override
+        public String getDescription() {
+            return "Freshness of a repository's index: indexedCommit, lagSeconds (how long it has been behind a "
+                    + "known push; 0 when current), lastError, state (fresh, indexing, error, never-indexed) and, "
+                    + "when you pass a commit, commitIndexed (is that commit covered by the index). Call this "
+                    + "before trusting search results for the commit you are working on; if it is not indexed, "
+                    + "query with branch or commit to get an overlay of your changes instead.";
+        }
+
+        @Override
+        public Map<String, Object> getInputSchema() {
+            Map<String, Object> props = new LinkedHashMap<>();
+            props.put("repo", Map.of("type", "string", "description", "The repository ID."));
+            props.put("commit", Map.of("type", "string", "description", "Optional commit sha to check against the index."));
+            Map<String, Object> schema = new LinkedHashMap<>();
+            schema.put("type", "object");
+            schema.put("properties", props);
+            schema.put("required", List.of("repo"));
+            return schema;
+        }
+
+        @Override
+        public Object execute(Map<String, Object> args) {
+            Object r = args.containsKey("repo") ? args.get("repo") : args.get("repo_id");
+            String repoId = r == null ? null : r.toString();
+            if (repoId == null || repoId.isBlank()) return "Error: repo is required";
+            Optional<Repository> repo = graph.getRepository(repoId);
+            if (repo.isEmpty()) return "Repository not found: " + repoId;
+            Object commit = args.get("commit");
+            return IndexFreshness.forRepo(repo.get(), portfolio.get(), commit == null ? null : commit.toString(), Instant.now());
         }
     }
 

@@ -96,7 +96,7 @@ public class Main {
         }
         // Stdio MCP is a local, trusted process; with auth off the HTTP API is too
         RequestContext.setDefault(mcpStdioMode || !config.getAuth().isEnabled()
-                ? Principal.LOCAL : Principal.ANONYMOUS);
+                ? stdioPrincipal(mcpStdioMode) : Principal.ANONYMOUS);
 
         // -------------------------------------------------------------------------
         // 3. Create data directories
@@ -179,6 +179,15 @@ public class Main {
         log.info("Initializing MCP server...");
         // Everything callers can reach reads through the visibility filter
         ScopedGraphService scopedGraph = new ScopedGraphService(graphService);
+        // Branch/commit overlays need git mirrors of the repos (portfolio mode) and are on by default;
+        // CGS_OVERLAYS=0 or overlays.enabled=false keeps their hidden pseudo-repos out of a shared data dir
+        if (config.getOverlays().isEnabled() && !"0".equals(System.getenv("CGS_OVERLAYS"))
+                && config.getPortfolio().isEnabled()) {
+            GitMirror overlayGit = new GitMirror(Path.of(config.getPortfolio().getMirrorDir()).toAbsolutePath(),
+                    githubToken(config), config.getPortfolio().getGitTimeoutSeconds());
+            scopedGraph.setOverlayProvider(new OverlayManager(graphService, parserRegistry, overlayGit,
+                    Path.of(config.getIndexer().getDataDir()).toAbsolutePath(), config.getOverlays()));
+        }
         McpServer mcpServer = new McpServer(scopedGraph, mapper);
         mcpServer.registerDependencyTools(dependencies, scopedGraph::canSeeRepo);
         if (knowledge != null) mcpServer.registerKnowledgeTools(knowledge, scopedGraph::canSeeRepo);
@@ -255,6 +264,33 @@ public class Main {
 
         // Keep the main thread alive (Javalin uses its own server threads)
         Thread.currentThread().join();
+    }
+
+    private static String githubToken(AppConfig config) {
+        String token = System.getenv(config.getPortfolio().getGithubTokenEnv());
+        return token == null || token.isBlank() ? null : token;
+    }
+
+    /**
+     * The caller for stdio MCP and for auth-disabled HTTP. Stdio can be scoped by the process
+     * that launches it: {@code CGS_MCP_REPOS} (comma-separated repo ids) limits what it can see,
+     * {@code CGS_MCP_READ_ONLY=1} removes every mutating tool.
+     */
+    static Principal stdioPrincipal(boolean stdio) {
+        if (!stdio) return Principal.LOCAL;
+        String repos = System.getenv("CGS_MCP_REPOS");
+        boolean readOnly = isTrue(System.getenv("CGS_MCP_READ_ONLY"));
+        Set<String> allowed = null;
+        if (repos != null && !repos.isBlank()) {
+            allowed = new HashSet<>();
+            for (String r : repos.split(",")) if (!r.isBlank()) allowed.add(r.trim());
+        }
+        if (allowed == null && !readOnly) return Principal.LOCAL;
+        return new Principal("local-scoped", true, true, readOnly, allowed);
+    }
+
+    private static boolean isTrue(String v) {
+        return v != null && (v.equals("1") || v.equalsIgnoreCase("true") || v.equalsIgnoreCase("yes"));
     }
 
     // -------------------------------------------------------------------------

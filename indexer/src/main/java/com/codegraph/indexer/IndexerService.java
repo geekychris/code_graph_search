@@ -382,7 +382,8 @@ public class IndexerService implements GraphService {
 
     @Override
     public List<Repository> listRepositories() {
-        return metadata.listRepos();
+        // Branch overlays are internal pseudo-repos; they are reached by id only
+        return metadata.listRepos().stream().filter(r -> !Repository.isOverlayId(r.getId())).toList();
     }
 
     @Override
@@ -653,7 +654,10 @@ public class IndexerService implements GraphService {
         } else {
             latest.setElementCount((int) lucene.count(repoOnly(repo.getId())));
         }
+        latest.setLastError(null);
+        latest.setLastErrorAt(null);
         saveRepository(latest);
+        if (Repository.isOverlayId(repo.getId())) return;   // derived data is for real repos only
         for (var listener : indexListeners) {
             try {
                 listener.accept(repo.getId());

@@ -272,7 +272,10 @@ GitHub account owns, keeps up with pushes, and filters results by who is asking
 [docs/PORTFOLIO_SERVICE.md](docs/PORTFOLIO_SERVICE.md) for configuration, access
 control and deployment (`Dockerfile`, `deploy/k8s/codegraph.yaml`). Merges to a
 repo's default branch re-index it incrementally (debounced), and
-`GET /api/repos/{id}/freshness` reports whether an index is current.
+`GET /api/index/status?repo=&commit=` (MCP `get_index_status`) reports the indexed commit,
+lag and last error. Pass `branch=` or `commit=` to search, file and structure queries to see a
+branch as base index plus overlay ([docs/OVERLAYS.md](docs/OVERLAYS.md)); tokens can be made
+read-only and limited to a list of repositories.
 
 ## Usage
 

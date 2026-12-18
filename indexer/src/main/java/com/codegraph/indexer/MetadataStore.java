@@ -126,7 +126,7 @@ public class MetadataStore implements AutoCloseable {
     private static final String[][] PORTFOLIO_COLUMNS = {
         {"visibility", "TEXT"}, {"source", "TEXT"}, {"git_url", "TEXT"}, {"html_url", "TEXT"},
         {"default_branch", "TEXT"}, {"indexed_commit", "TEXT"}, {"pushed_at", "TEXT"},
-        {"archived", "INT DEFAULT 0"}
+        {"archived", "INT DEFAULT 0"}, {"last_error", "TEXT"}, {"last_error_at", "TEXT"}
     };
 
     private void migratePortfolioColumns() throws SQLException {
@@ -151,8 +151,9 @@ public class MetadataStore implements AutoCloseable {
     public synchronized void upsertRepo(Repository repo) {
         String sql = """
             INSERT INTO repos (id, name, root_path, status, last_indexed, element_count, file_count, description,
-                               visibility, source, git_url, html_url, default_branch, indexed_commit, pushed_at, archived)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                               visibility, source, git_url, html_url, default_branch, indexed_commit, pushed_at, archived,
+                               last_error, last_error_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 name           = excluded.name,
                 root_path      = excluded.root_path,
@@ -168,7 +169,9 @@ public class MetadataStore implements AutoCloseable {
                 default_branch = excluded.default_branch,
                 indexed_commit = excluded.indexed_commit,
                 pushed_at      = excluded.pushed_at,
-                archived       = excluded.archived
+                archived       = excluded.archived,
+                last_error     = excluded.last_error,
+                last_error_at  = excluded.last_error_at
             """;
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, repo.getId());
@@ -187,6 +190,8 @@ public class MetadataStore implements AutoCloseable {
             ps.setString(14, repo.getIndexedCommit());
             ps.setString(15, repo.getPushedAt() != null ? repo.getPushedAt().toString() : null);
             ps.setInt(16, repo.isArchived() ? 1 : 0);
+            ps.setString(17, repo.getLastError());
+            ps.setString(18, repo.getLastErrorAt() != null ? repo.getLastErrorAt().toString() : null);
             ps.executeUpdate();
         } catch (SQLException e) {
             log.error("Failed to upsert repo {}: {}", repo.getId(), e.getMessage(), e);
@@ -310,6 +315,11 @@ public class MetadataStore implements AutoCloseable {
             try { repo.setPushedAt(Instant.parse(pushedAt)); } catch (Exception ignored) {}
         }
         repo.setArchived(rs.getInt("archived") != 0);
+        repo.setLastError(rs.getString("last_error"));
+        String lastErrorAt = rs.getString("last_error_at");
+        if (lastErrorAt != null) {
+            try { repo.setLastErrorAt(Instant.parse(lastErrorAt)); } catch (Exception ignored) {}
+        }
         return repo;
     }
 

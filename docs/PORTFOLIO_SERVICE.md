@@ -195,7 +195,30 @@ from `CODEGRAPH_WEBHOOK_SECRET`. Send at least the `push` and `pull_request` eve
 - `GET /api/repos/{id}/freshness` (MCP: `get_index_freshness`) returns `indexedCommit`,
   `lastIndexed`, `ageSeconds`, `jobState` (`idle`, `debouncing`, `running`) and `state`:
   `fresh`, `indexing` (stale, a re-index is pending or running), `error` or `never-indexed`.
-  Check it before relying on search results.
+  Check it before relying on search results. It also returns `lastError` (and `lastErrorAt`)
+  of the last failed index job, `lagSeconds` and `remoteHead` (see below).
+- **Freshness API.** `GET /api/index/status?repo=<id>[&commit=<sha>]` (alias `GET /index/status`;
+  MCP: `get_index_status`) is the same data plus an answer to "is my commit indexed?":
+
+  | field | meaning |
+  |---|---|
+  | `indexedCommit` | the commit the index reflects |
+  | `state`, `stale`, `jobState` | as above |
+  | `lagSeconds` | seconds the index has been behind a push we know about (first seen via webhook or sync); `0` when current; `null` when never indexed |
+  | `remoteHead` | newest commit announced by a push webhook and not yet indexed |
+  | `lastError`, `lastErrorAt` | message of the last failed index job; cleared by the next success |
+  | `commitIndexed` | with `commit=`: true when that commit is the indexed commit or one of its ancestors (abbreviated shas work); absent without `commit=` |
+
+  A missing `repo` is `400`; an unknown repo, or one the caller may not see, is `404`.
+  The same auth applies as for the rest of `/api`.
+- **Incremental by default.** `POST /api/repos/{id}/reindex` and the MCP `reindex_repo`
+  (what cloud-stack calls on `POST /v1/prs:merge`) now re-parse only the files changed since the
+  indexed commit; add `?full=true` (MCP: `full: true`) to re-parse everything. A repo with no
+  usable indexed commit (never indexed, history rewritten) is indexed in full.
+- **Branches and commits.** To see your own unmerged edits, query with `branch=` or `commit=`;
+  see [OVERLAYS.md](OVERLAYS.md).
+- **Scoped, read-only tokens.** A token can be limited to a list of repositories and made
+  read-only; see [Who sees what](#who-sees-what) and [OVERLAYS.md](OVERLAYS.md#scoping-and-read-only-access).
 
 ## Local repos still work
 
