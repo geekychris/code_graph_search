@@ -174,6 +174,12 @@ Re-running upgrades in place:
 `--check` and `--render DIR` show what would happen without changing anything.
 The format is described in cloud-stack's `docs/APPS.md`.
 
+The image's entrypoint runs the server under [tini](https://github.com/krallin/tini).
+git forks helpers that can outlive it, and they are re-parented to PID 1: tini reaps
+them, where java as PID 1 would leave each one a zombie holding a process-table slot.
+If you override the container's `command`, or run the jar in another image, keep an
+init in front of java (tini, or `docker run --init`).
+
 Run a single replica: RocksDB and Lucene lock the data volume.
 
 To get push webhooks, add a webhook to each repo (or the account) pointing at

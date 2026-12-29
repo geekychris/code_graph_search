@@ -1,5 +1,6 @@
 package com.codegraph.app.stats;
 
+import com.codegraph.app.GitProcess;
 import com.codegraph.core.knowledge.KnowledgeService;
 import com.codegraph.core.knowledge.RepoCard;
 import com.codegraph.core.model.Repository;
@@ -11,8 +12,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Predicate;
 
 /**
@@ -67,10 +71,14 @@ public class StatsServiceImpl implements StatsService {
 
     private static String gitHead(Path dir) {
         try {
-            Process p = new ProcessBuilder("git", "-C", dir.toString(), "rev-parse", "HEAD").start();
-            String out = new String(p.getInputStream().readAllBytes()).trim();
-            return p.waitFor() == 0 && !out.isEmpty() ? out : "working-tree";
-        } catch (Exception e) {
+            GitProcess.Result result = GitProcess.run(
+                    new ProcessBuilder("git", "-C", dir.toString(), "rev-parse", "HEAD"), Duration.ofMinutes(1));
+            String out = result.out().trim();
+            return result.exitCode() == 0 && !out.isEmpty() ? out : "working-tree";
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return "working-tree";
+        } catch (IOException | TimeoutException e) {
             return "working-tree";
         }
     }
