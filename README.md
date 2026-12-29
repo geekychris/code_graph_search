@@ -275,7 +275,8 @@ repo's default branch re-index it incrementally (debounced), and
 `GET /api/index/status?repo=&commit=` (MCP `get_index_status`) reports the indexed commit,
 lag and last error. Pass `branch=` or `commit=` to search, file and structure queries to see a
 branch as base index plus overlay ([docs/OVERLAYS.md](docs/OVERLAYS.md)); tokens can be made
-read-only and limited to a list of repositories.
+read-only and limited to a list of repositories. The image runs the server under `tini`,
+which reaps the processes git leaves behind.
 
 ## Usage
 
