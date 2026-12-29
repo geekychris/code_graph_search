@@ -1,16 +1,16 @@
 package com.codegraph.app.portfolio;
 
+import com.codegraph.app.GitProcess;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.TimeUnit;
+import java.time.Duration;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Keeps a working checkout of each repository and reports what changed between commits.
@@ -213,31 +213,19 @@ public class GitMirror {
             env.put("GIT_CONFIG_KEY_0", "http.https://github.com/.extraheader");
             env.put("GIT_CONFIG_VALUE_0", "AUTHORIZATION: basic " + basic);
         }
-        Process p = pb.start();
-        CompletableFuture<String> stdout = readAsync(p.getInputStream());
-        CompletableFuture<String> stderr = readAsync(p.getErrorStream());
         try {
-            if (!p.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
-                p.destroyForcibly();
-                throw new IOException("git " + args.get(0) + " timed out after " + timeoutSeconds + "s in " + dir);
+            GitProcess.Result result = GitProcess.run(pb, Duration.ofSeconds(timeoutSeconds));
+            if (result.exitCode() != 0) {
+                throw new IOException("git " + String.join(" ", redact(args)) + " exited " + result.exitCode()
+                        + ": " + result.err().trim());
             }
-            if (p.exitValue() != 0) {
-                throw new IOException("git " + String.join(" ", redact(args)) + " exited " + p.exitValue()
-                        + ": " + stderr.join().trim());
-            }
-            return stdout.join();
+            return result.out();
+        } catch (TimeoutException e) {
+            throw new IOException("git " + args.get(0) + " timed out after " + timeoutSeconds + "s in " + dir);
         } catch (InterruptedException e) {
-            p.destroyForcibly();
             Thread.currentThread().interrupt();
             throw new IOException("Interrupted running git", e);
         }
-    }
-
-    private static CompletableFuture<String> readAsync(InputStream in) {
-        return CompletableFuture.supplyAsync(() -> {
-            try { return new String(in.readAllBytes(), StandardCharsets.UTF_8); }
-            catch (IOException e) { return ""; }
-        });
     }
 
     /** Strips credentials from URLs before they reach a log or error message. */
