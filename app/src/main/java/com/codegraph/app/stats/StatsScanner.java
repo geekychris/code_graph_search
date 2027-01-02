@@ -1,18 +1,19 @@
 package com.codegraph.app.stats;
 
+import com.codegraph.app.GitProcess;
 import com.codegraph.core.stats.Counts;
 import com.codegraph.core.stats.RepoStats;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Counts a repo checkout: every file git tracks, classified by language and
@@ -107,14 +108,12 @@ public final class StatsScanner {
     /** The files git tracks at the checkout's HEAD; every file under dir when it isn't a git checkout. */
     static List<String> trackedFiles(Path dir) throws IOException {
         if (Files.exists(dir.resolve(".git"))) {
-            Process proc = new ProcessBuilder("git", "-C", dir.toString(), "-c", "core.quotepath=off", "ls-files", "-z")
-                    .redirectErrorStream(false).start();
-            byte[] out;
-            try (InputStream in = proc.getInputStream()) {
-                out = in.readAllBytes();
-            }
+            ProcessBuilder git = new ProcessBuilder("git", "-C", dir.toString(), "-c", "core.quotepath=off",
+                    "ls-files", "-z");
             try {
-                if (proc.waitFor(2, TimeUnit.MINUTES) && proc.exitValue() == 0) {
+                GitProcess.Result result = GitProcess.run(git, Duration.ofMinutes(2));
+                if (result.exitCode() == 0) {
+                    byte[] out = result.stdout();
                     List<String> files = new ArrayList<>();
                     int start = 0;
                     for (int i = 0; i < out.length; i++) {
@@ -126,6 +125,8 @@ public final class StatsScanner {
                     return files;
                 }
                 log.warn("git ls-files failed in {}; walking the directory instead", dir);
+            } catch (TimeoutException e) {
+                log.warn("git ls-files {} in {}; walking the directory instead", e.getMessage(), dir);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new IOException("interrupted listing " + dir, e);
